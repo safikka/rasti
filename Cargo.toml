@@ -1,0 +1,37 @@
+[package]
+name = "rasti"
+version = "0.1.0"
+edition = "2024"
+description = "RAN & SIGTRAN Test Injector — Stateful RNC/BSC Simulator"
+
+[dependencies]
+# Async Runtime & Utilities
+tokio = { version = "1.43", features = ["full"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+bytes = "1.9"
+dashmap = "6.1"
+
+# Transport Layer (Linux lksctp)
+async-sctp = "1.1.0"
+socket2 = "0.5"
+
+# HTTP Server (Control Plane)
+axum = "0.8"
+
+# Database (Scenario Repository)
+mongodb = "3.1"
+
+# Serialization & Config (Minimal SBOM)
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "0.8"
+hex = "0.4"
+uuid = { version = "1.11", features = ["v4"] }
+
+# Error Handling & Observability
+thiserror = "2.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+tracing-appender = "0.2"
+
+libc = "0.2"
