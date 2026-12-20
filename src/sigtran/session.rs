@@ -169,7 +169,7 @@ impl SccpEngine {
         }
     }
 
-    #[instrument(skip_all, fields(slr = format!("0x{:06x}", local_slr), link_id = params.link_id))]
+    #[instrument(name = "session", skip_all, fields(slr = format!("0x{:06x}", local_slr), link_id = params.link_id))]
     async fn execute_session_actor(
         &self,
         local_slr: u32,
@@ -182,12 +182,12 @@ impl SccpEngine {
         let mut received_pdus: Vec<String> = Vec::new();
         let mut step_index: usize = 0;
 
-        info!("SCCP CR sent; awaiting CC and positioning exchange...");
+        info!("[ >>> SS7  ] SCCP CR sent; awaiting CC and positioning exchange...");
 
         loop {
             tokio::select! {
                 _ = tokio::time::sleep_until(deadline) => {
-                    warn!("Session watchdog timer expired ({}s); sending RLSD", params.timeout.as_secs());
+                    warn!(timeout_sec = params.timeout.as_secs(), "[ >>> SS7  ] Watchdog timer expired; sending SCCP RLSD");
                     if let Some(r_slr) = remote_slr {
                         let rlsd = sccp::build_rlsd(r_slr, local_slr);
                         self.m3ua
@@ -205,23 +205,22 @@ impl SccpEngine {
                     match msg.msg_type {
                         SCCP_CC => {
                             remote_slr = Some(msg.slr);
-                            info!(remote_slr = format!("0x{:06x}", msg.slr), "SCCP CC received; session connected");
+                            info!(remote_slr = format!("0x{:06x}", msg.slr), "[ <<< SS7  ] SCCP CC received; session connected");
                         }
 
                         SCCP_DT1 => {
                             let Some(assembled) = reassembler.push(params.called_ssn, &msg.payload, msg.more_data) else {
-                                debug!(frag_len = msg.payload.len(), "Buffered SCCP DT1 segment");
+                                debug!(frag_len = msg.payload.len(), "[ <<< SS7  ] Buffered SCCP DT1 segment");
                                 continue;
                             };
 
                             let hex_pdu = hex::encode(&assembled);
-                            info!(bytes = assembled.len(), step = step_index, "Reassembled complete application PDU");
+                            info!(bytes = assembled.len(), step = step_index, "[ <<< SS7  ] Reassembled DT1 application PDU");
                             received_pdus.push(hex_pdu);
 
                             let is_bsc = params.called_ssn == sccp::SSN_BSSAP_LE_SMLC
                                 || params.called_ssn == sccp::SSN_BSSAP_LE_BSC;
 
-                            // BSC Auto-Ack RRLP Assistance Data (does not advance step_index)
                             if is_bsc {
                                 if let Some(ack_bytes) = crate::sigtran::bsc::try_build_auto_ack(&params.scenario_events, &assembled) {
                                     if let Some(r_slr) = remote_slr {
@@ -230,7 +229,7 @@ impl SccpEngine {
                                                 .transmit_sccp(params.link_id, params.peer_dpc, params.routing_context, &seg)
                                                 .await;
                                         }
-                                        info!("Auto-replied RRLP Assistance Data Ack without consuming DB step");
+                                        info!("[ >>> SS7  ] Auto-replied RRLP Assistance Data Ack");
                                     }
                                     continue;
                                 }
@@ -257,18 +256,18 @@ impl SccpEngine {
                                                 .transmit_sccp(params.link_id, params.peer_dpc, params.routing_context, &seg)
                                                 .await;
                                         }
-                                        info!(bytes = reply_bytes.len(), step = step_index, "Transmitted scripted response DT1");
+                                        info!(bytes = reply_bytes.len(), step = step_index, "[ >>> SS7  ] Transmitted scripted response DT1");
                                     }
                                     continue;
                                 }
                             }
 
-                            // Final outcome received (or scripted steps exhausted); initiate clean SCCP teardown
                             if let Some(r_slr) = remote_slr {
                                 let rlsd = sccp::build_rlsd(r_slr, local_slr);
                                 self.m3ua
                                     .transmit_sccp(params.link_id, params.peer_dpc, params.routing_context, &rlsd)
                                     .await;
+                                info!("[ >>> SS7  ] Sent proactive SCCP RLSD");
                             }
                             return Ok(SessionOutcome {
                                 local_slr,
@@ -278,12 +277,13 @@ impl SccpEngine {
                         }
 
                         SCCP_RLSD => {
-                            info!("Peer sent SCCP RLSD; replying RLC and completing session");
+                            info!("[ <<< SS7  ] Peer sent SCCP RLSD; replying RLC");
                             let r_slr = remote_slr.unwrap_or(msg.slr);
                             let rlc = sccp::build_rlc(r_slr, local_slr);
                             self.m3ua
                                 .transmit_sccp(params.link_id, params.peer_dpc, params.routing_context, &rlc)
                                 .await;
+                            info!("[ >>> SS7  ] Sent SCCP RLC; session closed");
 
                             return Ok(SessionOutcome {
                                 local_slr,
@@ -293,7 +293,7 @@ impl SccpEngine {
                         }
 
                         SCCP_RLC => {
-                            info!("SCCP RLC received; session teardown complete");
+                            info!("[ <<< SS7  ] SCCP RLC received; session teardown complete");
                             return Ok(SessionOutcome {
                                 local_slr,
                                 remote_slr: remote_slr.unwrap_or(msg.slr),

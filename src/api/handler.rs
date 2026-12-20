@@ -68,18 +68,16 @@ pub async fn handle_locate_trigger(
         %request_uuid,
         route_type = %req_type,
         simulation_id = sim_id,
-        "Inbound HTTP locate trigger"
+        "[ <<< HTTP ] Inbound locate trigger"
     );
 
     match execute_locate_pipeline(&state, &req_type, sim_id).await {
         Ok(outcome) => {
-            // Check if final RNC PCAP outcome from SAS is UnsuccessfulOutcome (0x40)
-            let is_bsc = req_type == "bscSubscriberLocation";
             let is_protocol_failure = outcome
                 .received_pdus
                 .last()
                 .map(|hex| {
-                    if is_bsc {
+                    if req_type == "bscSubscriberLocation" {
                         hex.len() >= 6 && &hex[4..6] == "2e"
                     } else {
                         hex.starts_with("40")
@@ -88,12 +86,12 @@ pub async fn handle_locate_trigger(
                 .unwrap_or(false);
 
             if is_protocol_failure {
-                let reason = if is_bsc {
+                let desc = if req_type == "bscSubscriberLocation" {
                     "SMLC node rejected or aborted the perform location request (BSSMAP-LE 0x2E)"
                 } else {
                     "SAS node rejected the position initiation request (PCAP 0x40 Unsuccessful Outcome)"
                 };
-                warn!(%request_uuid, %reason, "Positioning request rejected by peer");
+                warn!(%request_uuid, %desc, "[ >>> HTTP ] Returning protocol failure response");
                 return (
                     StatusCode::OK,
                     Json(StrictOrderedResponse::failure(
@@ -102,11 +100,12 @@ pub async fn handle_locate_trigger(
                         req_type,
                         0,
                         1,
-                        reason.into(),
+                        desc.into(),
                     )),
                 );
             }
 
+            info!(%request_uuid, "[ >>> HTTP ] Returning locate success response");
             (
                 StatusCode::OK,
                 Json(StrictOrderedResponse::success(
@@ -128,7 +127,7 @@ pub async fn handle_locate_trigger(
             } else {
                 0
             };
-            error!(%request_uuid, error = %err, "Locate pipeline failed");
+            error!(%request_uuid, error = %err, "[ >>> HTTP ] Returning error response");
             (
                 status,
                 Json(StrictOrderedResponse::failure(
