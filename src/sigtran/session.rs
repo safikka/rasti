@@ -218,39 +218,63 @@ impl SccpEngine {
                             info!(bytes = assembled.len(), step = step_index, "Reassembled complete application PDU");
                             received_pdus.push(hex_pdu);
 
-                            // Check if scenario defines a scripted raw hex response for this step
-                            if let Some(mut reply_bytes) = resolve_next_raw_response(&params.scenario_events, step_index) {
-                                // Mirror 2-byte LongTID (bytes [3..5]) from inbound RNC PCAP request into response
-                                if (params.called_ssn == sccp::SSN_PCAP || params.called_ssn == sccp::SSN_PCAP_ALT)
-                                    && assembled.len() >= 5
-                                    && reply_bytes.len() >= 5
-                                {
-                                    reply_bytes[3..5].copy_from_slice(&assembled[3..5]);
-                                }
+                            let is_bsc = params.called_ssn == sccp::SSN_BSSAP_LE_SMLC
+                                || params.called_ssn == sccp::SSN_BSSAP_LE_BSC;
 
-                                step_index += 1;
-                                if let Some(r_slr) = remote_slr {
-                                    for seg in sccp::build_dt1_segments(r_slr, &reply_bytes) {
-                                        self.m3ua
-                                            .transmit_sccp(params.link_id, params.peer_dpc, params.routing_context, &seg)
-                                            .await;
+                            // BSC Auto-Ack RRLP Assistance Data (does not advance step_index)
+                            if is_bsc {
+                                if let Some(ack_bytes) = crate::sigtran::bsc::try_build_auto_ack(&params.scenario_events, &assembled) {
+                                    if let Some(r_slr) = remote_slr {
+                                        for seg in sccp::build_dt1_segments(r_slr, &ack_bytes) {
+                                            self.m3ua
+                                                .transmit_sccp(params.link_id, params.peer_dpc, params.routing_context, &seg)
+                                                .await;
+                                        }
+                                        info!("Auto-replied RRLP Assistance Data Ack without consuming DB step");
                                     }
-                                    info!(bytes = reply_bytes.len(), step = step_index, "Transmitted scripted response DT1");
+                                    continue;
                                 }
-                            } else {
-                                // Final response received; initiate clean SCCP teardown
-                                if let Some(r_slr) = remote_slr {
-                                    let rlsd = sccp::build_rlsd(r_slr, local_slr);
-                                    self.m3ua
-                                        .transmit_sccp(params.link_id, params.peer_dpc, params.routing_context, &rlsd)
-                                        .await;
-                                }
-                                return Ok(SessionOutcome {
-                                    local_slr,
-                                    remote_slr: remote_slr.unwrap_or(0),
-                                    received_pdus,
-                                });
                             }
+
+                            let is_final = if is_bsc {
+                                crate::sigtran::bsc::is_bsc_final_outcome(&assembled)
+                            } else {
+                                is_rnc_pcap_final_outcome(params.called_ssn, &assembled)
+                            };
+
+                            if !is_final {
+                                if let Some(mut reply_bytes) = resolve_next_raw_response(&params.scenario_events, step_index) {
+                                    if is_bsc {
+                                        crate::sigtran::bsc::mirror_rrlp_ref_num(&assembled, &mut reply_bytes);
+                                    } else if assembled.len() >= 5 && reply_bytes.len() >= 5 {
+                                        reply_bytes[3..5].copy_from_slice(&assembled[3..5]);
+                                    }
+
+                                    step_index += 1;
+                                    if let Some(r_slr) = remote_slr {
+                                        for seg in sccp::build_dt1_segments(r_slr, &reply_bytes) {
+                                            self.m3ua
+                                                .transmit_sccp(params.link_id, params.peer_dpc, params.routing_context, &seg)
+                                                .await;
+                                        }
+                                        info!(bytes = reply_bytes.len(), step = step_index, "Transmitted scripted response DT1");
+                                    }
+                                    continue;
+                                }
+                            }
+
+                            // Final outcome received (or scripted steps exhausted); initiate clean SCCP teardown
+                            if let Some(r_slr) = remote_slr {
+                                let rlsd = sccp::build_rlsd(r_slr, local_slr);
+                                self.m3ua
+                                    .transmit_sccp(params.link_id, params.peer_dpc, params.routing_context, &rlsd)
+                                    .await;
+                            }
+                            return Ok(SessionOutcome {
+                                local_slr,
+                                remote_slr: remote_slr.unwrap_or(0),
+                                received_pdus,
+                            });
                         }
 
                         SCCP_RLSD => {
@@ -314,4 +338,17 @@ fn resolve_next_raw_response(events: &HashMap<String, Value>, step_index: usize)
     }
 
     None
+}
+
+fn is_rnc_pcap_final_outcome(ssn: u8, payload: &[u8]) -> bool {
+    if ssn != sccp::SSN_PCAP && ssn != sccp::SSN_PCAP_ALT {
+        return false;
+    }
+    if payload.len() < 2 {
+        return false;
+    }
+    let pdu_type = payload[0];
+    let proc_code = payload[1];
+    // 0x20 = SuccessfulOutcome, 0x40 = UnsuccessfulOutcome, 0x09 = PositionInitiation
+    matches!(pdu_type, 0x20 | 0x40) && proc_code == 0x09
 }

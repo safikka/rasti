@@ -1,0 +1,11 @@
+curl -i -X POST http://192.168.57.14:4005/api/v1/locate \
+  -H "Content-Type: application/json" \
+  -d '{
+    "version": "1.0",
+    "uuid": "test-rnc-locate-01",
+    "type": "rncSubscriberLocation",
+    "param": {
+      "simulationId": 4,
+      "ismscDid": 1001
+    }
+  }'

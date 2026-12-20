@@ -1,4 +1,4 @@
-use crate::api::dto::{LocateRequest, LocateResponse, ResponseParam};
+use crate::api::dto::{LocateRequest, StrictOrderedResponse};
 use crate::config::Config;
 use crate::error::RastiError;
 use crate::sigtran::sccp::{SSN_BSSAP_LE_BSC, SSN_BSSAP_LE_SMLC, SSN_PCAP};
@@ -8,11 +8,10 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
 use bytes::Bytes;
-use serde_json::json;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 use uuid::Uuid;
 
 static GLOBAL_TID: AtomicU16 = AtomicU16::new(1);
@@ -27,41 +26,41 @@ pub struct AppState {
 pub async fn handle_locate_trigger(
     State(state): State<AppState>,
     Json(req): Json<LocateRequest>,
-) -> (StatusCode, Json<LocateResponse>) {
+) -> (StatusCode, Json<StrictOrderedResponse>) {
     let request_uuid = Uuid::new_v4().to_string();
-    let version = if req.version.is_empty() {
-        "1.0".to_string()
-    } else {
-        req.version.clone()
-    };
     let req_type = if req.req_type.trim().is_empty() {
         state.cfg.http_server.default_route_type.clone()
     } else {
         req.req_type.trim().to_string()
     };
-    let ismsc_did = req.param.ismsc_did.unwrap_or(0);
 
     let Some(sim_id) = req.param.simulation_id else {
-        return build_error_response(
+        let err = RastiError::InvalidRequest("Missing mandatory field: simulationId".into());
+        return (
             StatusCode::BAD_REQUEST,
-            version,
-            req.uuid,
-            request_uuid,
-            req_type,
-            ismsc_did,
-            &RastiError::InvalidRequest("Missing mandatory field: simulationId".into()),
+            Json(StrictOrderedResponse::failure(
+                req.uuid,
+                request_uuid,
+                req_type,
+                err.telemetry_code(),
+                0,
+                err.to_string(),
+            )),
         );
     };
 
     if req.param.ismsc_did.is_none() {
-        return build_error_response(
+        let err = RastiError::InvalidRequest("Missing mandatory field: ismscDid".into());
+        return (
             StatusCode::BAD_REQUEST,
-            version,
-            req.uuid,
-            request_uuid,
-            req_type,
-            0,
-            &RastiError::InvalidRequest("Missing mandatory field: ismscDid".into()),
+            Json(StrictOrderedResponse::failure(
+                req.uuid,
+                request_uuid,
+                req_type,
+                err.telemetry_code(),
+                0,
+                err.to_string(),
+            )),
         );
     }
 
@@ -74,23 +73,48 @@ pub async fn handle_locate_trigger(
 
     match execute_locate_pipeline(&state, &req_type, sim_id).await {
         Ok(outcome) => {
-            let payload = LocateResponse {
-                version,
-                uuid: req.uuid,
-                request_uuid,
-                req_type,
-                param: ResponseParam {
-                    ismsc_did,
-                    user_error: 0,
-                    ue_position_estimate: Some(json!({
-                        "localSlr": format!("0x{:06x}", outcome.local_slr),
-                        "remoteSlr": format!("0x{:06x}", outcome.remote_slr),
-                        "receivedPdus": outcome.received_pdus,
-                    })),
-                    error_detail: None,
-                },
-            };
-            (StatusCode::OK, Json(payload))
+            // Check if final RNC PCAP outcome from SAS is UnsuccessfulOutcome (0x40)
+            let is_bsc = req_type == "bscSubscriberLocation";
+            let is_protocol_failure = outcome
+                .received_pdus
+                .last()
+                .map(|hex| {
+                    if is_bsc {
+                        hex.len() >= 6 && &hex[4..6] == "2e"
+                    } else {
+                        hex.starts_with("40")
+                    }
+                })
+                .unwrap_or(false);
+
+            if is_protocol_failure {
+                let reason = if is_bsc {
+                    "SMLC node rejected or aborted the perform location request (BSSMAP-LE 0x2E)"
+                } else {
+                    "SAS node rejected the position initiation request (PCAP 0x40 Unsuccessful Outcome)"
+                };
+                warn!(%request_uuid, %reason, "Positioning request rejected by peer");
+                return (
+                    StatusCode::OK,
+                    Json(StrictOrderedResponse::failure(
+                        req.uuid,
+                        request_uuid,
+                        req_type,
+                        0,
+                        1,
+                        reason.into(),
+                    )),
+                );
+            }
+
+            (
+                StatusCode::OK,
+                Json(StrictOrderedResponse::success(
+                    req.uuid,
+                    request_uuid,
+                    req_type,
+                )),
+            )
         }
         Err(err) => {
             let status = match &err {
@@ -99,15 +123,22 @@ pub async fn handle_locate_trigger(
                 RastiError::LinkUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
                 _ => StatusCode::INTERNAL_SERVER_ERROR,
             };
+            let network_error = if matches!(err, RastiError::Timeout(_) | RastiError::LinkUnavailable(_)) {
+                1
+            } else {
+                0
+            };
             error!(%request_uuid, error = %err, "Locate pipeline failed");
-            build_error_response(
+            (
                 status,
-                version,
-                req.uuid,
-                request_uuid,
-                req_type,
-                ismsc_did,
-                &err,
+                Json(StrictOrderedResponse::failure(
+                    req.uuid,
+                    request_uuid,
+                    req_type,
+                    err.telemetry_code(),
+                    network_error,
+                    err.to_string(),
+                )),
             )
         }
     }
@@ -184,28 +215,4 @@ async fn execute_locate_pipeline(
             timeout: Duration::from_secs(timeout_sec),
         })
         .await
-}
-
-fn build_error_response(
-    status: StatusCode,
-    version: String,
-    uuid: String,
-    request_uuid: String,
-    req_type: String,
-    ismsc_did: i64,
-    err: &RastiError,
-) -> (StatusCode, Json<LocateResponse>) {
-    let payload = LocateResponse {
-        version,
-        uuid,
-        request_uuid,
-        req_type,
-        param: ResponseParam {
-            ismsc_did,
-            user_error: err.telemetry_code(),
-            ue_position_estimate: None,
-            error_detail: Some(err.to_string()),
-        },
-    };
-    (status, Json(payload))
 }
