@@ -40,10 +40,10 @@ cp seeds/*.json "${STAGE_DIR}/seeds/"
 cp docs/*.md "${STAGE_DIR}/docs/" 2>/dev/null || true
 chmod +x "${STAGE_DIR}/bin/rasti" "${STAGE_DIR}/scripts/"*.sh
 
-echo "[4/5] Creating tarball & SHA256 checksum..."
+echo "[4/5] Creating package & md5 checksum..."
 cd "${DIST_DIR}"
-tar -czf "${PKG_NAME}.tar.gz" "${PKG_NAME}"
-sha256sum "${PKG_NAME}.tar.gz" > "${PKG_NAME}.tar.gz.sha256"
+tar -cvjSf "${PKG_NAME}.tar.bz2" "${PKG_NAME}"
+md5sum "${PKG_NAME}.tar.bz2" > "${PKG_NAME}.tar.bz2.md5sum"
 
 echo "[5/5] Done!"
-ls -lh "${DIST_DIR}/${PKG_NAME}.tar.gz" "${DIST_DIR}/${PKG_NAME}.tar.gz.sha256"
+ls -lh "${DIST_DIR}/${PKG_NAME}.tar.bz2" "${DIST_DIR}/${PKG_NAME}.tar.bz2.md5sum"
