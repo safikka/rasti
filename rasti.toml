@@ -28,9 +28,9 @@ heartbeat_ms = 50000
 [[sctp.links]]
 link_id = 1
 mode = "C"                         # "C" = Client (ASP), "S" = Server (SG)
-local_ips = ["192.168.57.14"]          # Supports multiple IPs for SCTP multihoming
+local_ips = ["192.168.57.201"]          # Supports multiple IPs for SCTP multihoming
 local_port = 9001
-remote_ips = ["192.168.57.21"]
+remote_ips = ["192.168.57.122"]
 remote_port = 9001
 comment = "Primary association to SAS (3G RNC)"
 
@@ -45,7 +45,7 @@ comment = "Primary association to SAS (3G RNC)"
 
 # Signaling Layer: M3UA Point Codes & Routing Context
 [m3ua.local_as]
-opc = 701
+opc = 702
 ni = 2                             # 2 = National Network
 
 [[m3ua.remote_as]]

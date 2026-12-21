@@ -138,9 +138,35 @@ impl StrictOrderedResponse {
             },
         }
     }
+
+    pub fn success_with_estimate(
+        client_uuid: String,
+        request_uuid: String,
+        req_type: String,
+        estimate: UePositionEstimateOutput,
+        position_data: PositionDataOutput,
+    ) -> Self {
+        Self {
+            version: "1.1".to_string(),
+            uuid: client_uuid,
+            request_uuid,
+            req_type,
+            is_async: false,
+            param: ParamBlockOutput {
+                ue_position_estimate: Some(estimate),
+                position_data: Some(position_data),
+                lcs_cause: json!({}),
+                user_error: 0,
+                provider_error: 0,
+                network_error: 0,
+                delivery_error: 0,
+            },
+        }
+    }
 }
 
 
 fn default_version() -> String {
     "1.0".to_string()
 }
+

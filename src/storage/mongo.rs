@@ -6,7 +6,7 @@ use mongodb::{
 };
 use serde_json::Value;
 use std::collections::HashMap;
-use tracing::info;
+use tracing::{debug, info};
 
 #[derive(Clone)]
 pub struct MongoRepo {
@@ -43,7 +43,7 @@ impl MongoRepo {
         info!(
             db = %cfg.mongo_db_name,
             collections = ?cfg.collections,
-            "MongoDB connection and collections verified"
+            "[ <<< DB   ] MongoDB connection and collections verified"
         );
 
         Ok(Self { db })
@@ -91,6 +91,12 @@ impl MongoRepo {
                 events.insert(k.clone(), v.clone());
             }
         }
+
+        debug!(
+            collection = %collection_name,
+            simulation_id,
+            "[ <<< DB   ] Fetched simulation scenario"
+        );
 
         Ok(events)
     }

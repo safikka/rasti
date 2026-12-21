@@ -169,7 +169,7 @@ impl SccpEngine {
         }
     }
 
-    #[instrument(name = "session", skip_all, fields(slr = format!("0x{:06x}", local_slr), link_id = params.link_id))]
+        #[instrument(name = "session", skip_all, fields(slr = format!("0x{:06x}", local_slr), link_id = params.link_id))]
     async fn execute_session_actor(
         &self,
         local_slr: u32,
@@ -242,23 +242,43 @@ impl SccpEngine {
                             };
 
                             if !is_final {
-                                if let Some(mut reply_bytes) = resolve_next_raw_response(&params.scenario_events, step_index) {
-                                    if is_bsc {
-                                        crate::sigtran::bsc::mirror_rrlp_ref_num(&assembled, &mut reply_bytes);
-                                    } else if assembled.len() >= 5 && reply_bytes.len() >= 5 {
-                                        reply_bytes[3..5].copy_from_slice(&assembled[3..5]);
-                                    }
+                                match resolve_next_step(&params.scenario_events, step_index, is_bsc, &assembled) {
+                                    Ok(StepAction::Transmit(reply_bytes)) => {
+                                        debug!(
+                                            pdu_hex = %hex::encode(&reply_bytes),
+                                            bytes = reply_bytes.len(),
+                                            step = step_index + 1,
+                                            "[ >>> SS7  ] Encoded scripted response PDU"
+                                        );
 
-                                    step_index += 1;
-                                    if let Some(r_slr) = remote_slr {
-                                        for seg in sccp::build_dt1_segments(r_slr, &reply_bytes) {
-                                            self.m3ua
-                                                .transmit_sccp(params.link_id, params.peer_dpc, params.routing_context, &seg)
-                                                .await;
+                                        step_index += 1;
+                                        if let Some(r_slr) = remote_slr {
+                                            for seg in sccp::build_dt1_segments(r_slr, &reply_bytes) {
+                                                self.m3ua
+                                                    .transmit_sccp(params.link_id, params.peer_dpc, params.routing_context, &seg)
+                                                    .await;
+                                            }
+                                            info!(bytes = reply_bytes.len(), step = step_index, "[ >>> SS7  ] Transmitted scripted response DT1");
                                         }
-                                        info!(bytes = reply_bytes.len(), step = step_index, "[ >>> SS7  ] Transmitted scripted response DT1");
+                                        continue;
                                     }
-                                    continue;
+                                    Ok(StepAction::SilentDrop) => {
+                                        step_index += 1;
+                                        warn!(step = step_index, "[ <<< SS7  ] Simulating timeout: intentionally dropping response (holding session open)");
+                                        continue;
+                                    }
+                                    Ok(StepAction::AbortRlsd) => {
+                                        warn!(step = step_index + 1, "[ >>> SS7  ] Simulating mid-session abort: sending SCCP RLSD");
+                                        // Falls through to RLSD teardown below
+                                    }
+                                    Ok(StepAction::Exhausted) => {
+                                        warn!(step = step_index, "[ >>> SS7  ] Scripted steps exhausted: initiating failover SCCP RLSD");
+                                        // Falls through to RLSD teardown below
+                                    }
+                                    Err(e) => {
+                                        warn!(step = step_index, error = %e, "[ >>> SS7  ] Failed encoding scripted response: initiating failover SCCP RLSD");
+                                        // Falls through to RLSD teardown below
+                                    }
                                 }
                             }
 
@@ -351,4 +371,78 @@ fn is_rnc_pcap_final_outcome(ssn: u8, payload: &[u8]) -> bool {
     let proc_code = payload[1];
     // 0x20 = SuccessfulOutcome, 0x40 = UnsuccessfulOutcome, 0x09 = PositionInitiation
     matches!(pdu_type, 0x20 | 0x40) && proc_code == 0x09
+}
+
+enum StepAction {
+    Transmit(Vec<u8>),
+    SilentDrop, // simulate_timeout: true -> simulate no response
+    AbortRlsd,  // simulate_abort: true   -> directly send RLSD
+    Exhausted,  // simuation data empty   -> failover send RLSD
+}
+
+fn resolve_next_step(
+    events: &HashMap<String, Value>,
+    step_index: usize,
+    is_bsc: bool,
+    inbound_pdu: &[u8],
+) -> Result<StepAction, String> {
+    let key = if is_bsc {
+        "connection_oriented"
+    } else {
+        "position_activation"
+    };
+
+    let Some(arr) = events.get(key).and_then(|v| v.as_array()) else {
+        return Ok(StepAction::Exhausted);
+    };
+
+    let Some(item) = arr.get(step_index) else {
+        return Ok(StepAction::Exhausted);
+    };
+
+    // 1. Check negative case
+    if item
+        .get("simulate_timeout")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
+        return Ok(StepAction::SilentDrop);
+    }
+
+    if item
+        .get("simulate_abort")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
+        return Ok(StepAction::AbortRlsd);
+    }
+
+    // 2. Mode Raw Hex PDU injection
+    if let Some(hex_str) = item
+        .get("pdu")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let mut bytes = hex::decode(hex_str).map_err(|e| format!("Invalid hex in '{key}[{step_index}]': {e}"))?;
+        if is_bsc {
+            crate::sigtran::bsc::mirror_rrlp_ref_num(inbound_pdu, &mut bytes);
+        } else if inbound_pdu.len() >= 5 && bytes.len() >= 5 {
+            bytes[3..5].copy_from_slice(&inbound_pdu[3..5]);
+        }
+        return Ok(StepAction::Transmit(bytes));
+    }
+
+    // 3. Mode JSON-to-APER Encoder
+    if !is_bsc {
+        let long_tid = if inbound_pdu.len() >= 5 {
+            u16::from_be_bytes([inbound_pdu[3], inbound_pdu[4]]) & 0x7FFF
+        } else {
+            0
+        };
+        let bytes = crate::codec::pcap::encode_position_activation_response(item, long_tid)?;
+        return Ok(StepAction::Transmit(bytes));
+    }
+
+    Ok(StepAction::Exhausted)
 }

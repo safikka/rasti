@@ -281,18 +281,18 @@ impl M3uaManager {
         self.sctp.send(link_id, PPID_M3UA, 0, frame).await
     }
 
-        async fn handle_transport_event(&self, evt: TransportEvent) {
+    async fn handle_transport_event(&self, evt: TransportEvent) {
         match evt {
             TransportEvent::LinkUp { link_id } => {
                 self.active_links.insert(link_id, false);
                 if self.is_client_link(link_id) {
-                    info!(link_id, "SCTP LinkUp (Client): Initiating M3UA ASPUP handshake...");
+                    info!(link_id, "[ >>> SS7  ] SCTP LinkUp: Initiating M3UA ASPUP handshake...");
                     self.sctp.send(link_id, PPID_M3UA, 0, build_aspup()).await;
                 }
             }
             TransportEvent::LinkDown { link_id } => {
                 self.active_links.insert(link_id, false);
-                warn!(link_id, "SCTP LinkDown: Marked M3UA link INACTIVE");
+                warn!(link_id, "[ <<< SS7  ] SCTP LinkDown: Marked M3UA link INACTIVE");
             }
             TransportEvent::Packet {
                 link_id,
@@ -304,7 +304,7 @@ impl M3uaManager {
                     return;
                 }
                 let Some(pdu) = decode(payload) else {
-                    warn!(link_id, "Dropped malformed M3UA packet");
+                    warn!(link_id, "[ <<< SS7  ] Dropped malformed M3UA packet");
                     return;
                 };
 
@@ -314,7 +314,7 @@ impl M3uaManager {
                     msg_type = pdu.msg_type,
                     len = pdu.length,
                     rc = ?pdu.rc,
-                    "RECV M3UA"
+                    "[ <<< SS7  ] RECV M3UA"
                 );
 
                 if pdu.class == CLASS_TRANSFER && pdu.si == SI_BICC {
@@ -332,7 +332,7 @@ impl M3uaManager {
                             si = pdu.si,
                             dpc = pdu.dpc,
                             expected_dpc = self.cfg.m3ua.local_as.opc,
-                            "DROP M3UA DATA: SI/DPC mismatch"
+                            "[ <<< SS7  ] DROP M3UA DATA: SI/DPC mismatch"
                         );
                         return;
                     }
@@ -356,7 +356,7 @@ impl M3uaManager {
         match pdu.class {
             CLASS_SSNM => match pdu.msg_type {
                 TYPE_DUNA => {
-                    warn!(link_id, affected_pc = ?pdu.affected_pc, "M3UA SSNM: Rx DUNA");
+                    warn!(link_id, affected_pc = ?pdu.affected_pc, "[ <<< SS7  ] M3UA SSNM: Rx DUNA");
                     if let Some(pc) = pdu.affected_pc {
                         if self.matches_link_dpc(link_id, pc) {
                             self.active_links.insert(link_id, false);
@@ -365,7 +365,7 @@ impl M3uaManager {
                     true
                 }
                 TYPE_DAVA => {
-                    info!(link_id, affected_pc = ?pdu.affected_pc, "M3UA SSNM: Rx DAVA");
+                    info!(link_id, affected_pc = ?pdu.affected_pc, "[ <<< SS7  ] M3UA SSNM: Rx DAVA");
                     self.active_links.insert(link_id, true);
                     true
                 }
@@ -374,13 +374,13 @@ impl M3uaManager {
 
             CLASS_ASPSM => match pdu.msg_type {
                 TYPE_ASPUP => {
-                    info!(link_id, "M3UA: Rx ASPUP -> Replying ASPUP_ACK");
+                    info!(link_id, "[ <<< SS7  ] M3UA: Rx ASPUP -> [ >>> SS7  ] Replying ASPUP_ACK");
                     let ack = build_generic_ack(CLASS_ASPSM, TYPE_ASPUP_ACK);
                     self.sctp.send(link_id, PPID_M3UA, 0, ack).await;
                     true
                 }
                 TYPE_ASPUP_ACK => {
-                    info!(link_id, "M3UA: Rx ASPUP_ACK -> Sending ASPAC...");
+                    info!(link_id, "[ <<< SS7  ] M3UA: Rx ASPUP_ACK -> [ >>> SS7  ] Sending ASPAC...");
                     let aspac = build_aspac(rc, TRAFFIC_MODE_LOADSHARE);
                     self.sctp.send(link_id, PPID_M3UA, 0, aspac).await;
                     true
@@ -395,7 +395,7 @@ impl M3uaManager {
 
             CLASS_ASPTM => match pdu.msg_type {
                 TYPE_ASPAC => {
-                    info!(link_id, "M3UA: Rx ASPAC -> Replying ASPAC_ACK");
+                    info!(link_id, "[ <<< SS7  ] M3UA: Rx ASPAC -> [ >>> SS7  ] Replying ASPAC_ACK");
                     let resp_rc = pdu.rc.unwrap_or(rc);
                     let resp_tm = pdu.traffic_mode.unwrap_or(TRAFFIC_MODE_LOADSHARE);
                     let ack = build_full_management_ack(CLASS_ASPTM, TYPE_ASPAC_ACK, resp_rc, resp_tm);
@@ -404,12 +404,12 @@ impl M3uaManager {
                     true
                 }
                 TYPE_ASPAC_ACK => {
-                    info!(link_id, "M3UA: ASP ACTIVE Confirmed!");
+                    info!(link_id, "[ <<< SS7  ] M3UA: ASP ACTIVE Confirmed!");
                     self.active_links.insert(link_id, true);
                     true
                 }
                 TYPE_ASPIA => {
-                    warn!(link_id, "M3UA: Peer sent ASPIA -> Link INACTIVE");
+                    warn!(link_id, "[ <<< SS7  ] M3UA: Peer sent ASPIA -> Link INACTIVE");
                     self.active_links.insert(link_id, false);
                     let ack = build_generic_ack(CLASS_ASPTM, TYPE_ASPIA_ACK);
                     self.sctp.send(link_id, PPID_M3UA, 0, ack).await;
@@ -421,10 +421,9 @@ impl M3uaManager {
             CLASS_MGMT => {
                 if pdu.msg_type == TYPE_MGMT_NOTIFY && pdu.raw.len() >= 12 {
                     let status_info = u16::from_be_bytes([pdu.raw[10], pdu.raw[11]]);
-                    info!(link_id, status_info, rc = ?pdu.rc, "M3UA NOTIFY");
-                    // Status Info 8 = Insufficient ASPs Active in AS
+                    info!(link_id, status_info, rc = ?pdu.rc, "[ <<< SS7  ] M3UA NOTIFY");
                     if status_info == 8 {
-                        warn!(link_id, "Peer notified 'Insufficient ASPs'; sending ASPAC...");
+                        warn!(link_id, "[ >>> SS7  ] Peer notified 'Insufficient ASPs'; sending ASPAC...");
                         let aspac = build_aspac(rc, TRAFFIC_MODE_LOADSHARE);
                         self.sctp.send(link_id, PPID_M3UA, 0, aspac).await;
                     }

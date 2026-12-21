@@ -11,7 +11,7 @@ use bytes::Bytes;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
 static GLOBAL_TID: AtomicU16 = AtomicU16::new(1);
@@ -73,36 +73,97 @@ pub async fn handle_locate_trigger(
 
     match execute_locate_pipeline(&state, &req_type, sim_id).await {
         Ok(outcome) => {
-            let is_protocol_failure = outcome
-                .received_pdus
-                .last()
-                .map(|hex| {
+            if let Some(last_hex) = outcome.received_pdus.last() {
+                if let Ok(raw_bytes) = hex::decode(last_hex) {
                     if req_type == "bscSubscriberLocation" {
-                        hex.len() >= 6 && &hex[4..6] == "2e"
+                        match crate::codec::bssmap_le::decode_bssmap_final_pdu(&raw_bytes) {
+                            Ok(crate::codec::bssmap_le::BssmapFinalOutcome::Success {
+                                estimate,
+                                position_data,
+                            }) => {
+                                info!(
+                                    %request_uuid,
+                                    lat = estimate.degrees_of_latitude,
+                                    lon = estimate.degrees_of_longitude,
+                                    shape = estimate.type_of_shape,
+                                    "[ >>> HTTP ] Returning decoded BSC position estimate"
+                                );
+                                return (
+                                    StatusCode::OK,
+                                    Json(StrictOrderedResponse::success_with_estimate(
+                                        req.uuid,
+                                        request_uuid,
+                                        req_type,
+                                        estimate,
+                                        position_data,
+                                    )),
+                                );
+                            }
+                            Ok(crate::codec::bssmap_le::BssmapFinalOutcome::Failure {
+                                description,
+                                ..
+                            }) => {
+                                warn!(%request_uuid, %description, "[ >>> HTTP ] Returning BSC failure response");
+                                return (
+                                    StatusCode::OK,
+                                    Json(StrictOrderedResponse::failure(
+                                        req.uuid,
+                                        request_uuid,
+                                        req_type,
+                                        0,
+                                        1,
+                                        description,
+                                    )),
+                                );
+                            }
+                            Err(e) => {
+                                warn!(%request_uuid, error = %e, "Failed decoding BSSMAP-LE final PDU; returning zeroed estimate");
+                            }
+                        }
+                    } else if raw_bytes.starts_with(&[0x40]) {
+                        let desc = crate::codec::pcap::decode_position_initiation_failure(&raw_bytes)
+                            .unwrap_or_else(|_| {
+                                "SAS node rejected the position initiation request (PCAP 0x40 Unsuccessful Outcome)".to_string()
+                            });
+                        warn!(%request_uuid, %desc, "[ >>> HTTP ] Returning RNC protocol failure response");
+                        return (
+                            StatusCode::OK,
+                            Json(StrictOrderedResponse::failure(
+                                req.uuid,
+                                request_uuid,
+                                req_type,
+                                0,
+                                1,
+                                desc,
+                            )),
+                        );
                     } else {
-                        hex.starts_with("40")
+                        match crate::codec::pcap::decode_position_initiation_response(&raw_bytes) {
+                            Ok(decoded) => {
+                                info!(
+                                    %request_uuid,
+                                    lat = decoded.estimate.degrees_of_latitude,
+                                    lon = decoded.estimate.degrees_of_longitude,
+                                    shape = decoded.estimate.type_of_shape,
+                                    "[ >>> HTTP ] Returning decoded RNC position estimate"
+                                );
+                                return (
+                                    StatusCode::OK,
+                                    Json(StrictOrderedResponse::success_with_estimate(
+                                        req.uuid,
+                                        request_uuid,
+                                        req_type,
+                                        decoded.estimate,
+                                        decoded.position_data,
+                                    )),
+                                );
+                            }
+                            Err(e) => {
+                                warn!(%request_uuid, error = %e, "Failed decoding final PCAP PDU; returning zeroed estimate");
+                            }
+                        }
                     }
-                })
-                .unwrap_or(false);
-
-            if is_protocol_failure {
-                let desc = if req_type == "bscSubscriberLocation" {
-                    "SMLC node rejected or aborted the perform location request (BSSMAP-LE 0x2E)"
-                } else {
-                    "SAS node rejected the position initiation request (PCAP 0x40 Unsuccessful Outcome)"
-                };
-                warn!(%request_uuid, %desc, "[ >>> HTTP ] Returning protocol failure response");
-                return (
-                    StatusCode::OK,
-                    Json(StrictOrderedResponse::failure(
-                        req.uuid,
-                        request_uuid,
-                        req_type,
-                        0,
-                        1,
-                        desc.into(),
-                    )),
-                );
+                }
             }
 
             info!(%request_uuid, "[ >>> HTTP ] Returning locate success response");
@@ -122,11 +183,12 @@ pub async fn handle_locate_trigger(
                 RastiError::LinkUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
                 _ => StatusCode::INTERNAL_SERVER_ERROR,
             };
-            let network_error = if matches!(err, RastiError::Timeout(_) | RastiError::LinkUnavailable(_)) {
-                1
-            } else {
-                0
-            };
+            let network_error =
+                if matches!(err, RastiError::Timeout(_) | RastiError::LinkUnavailable(_)) {
+                    1
+                } else {
+                    0
+                };
             error!(%request_uuid, error = %err, "[ >>> HTTP ] Returning error response");
             (
                 status,
@@ -169,31 +231,41 @@ async fn execute_locate_pipeline(
         ))
     })?;
 
-    let raw_hex = init_event
+    let initial_bytes: Vec<u8> = if let Some(raw_hex) = init_event
         .get("pdu")
         .and_then(|v| v.as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            RastiError::InvalidRequest(format!(
-                "Raw 'pdu' hex string missing in event '{}' (Phase 1 MVP requires raw PDU)",
-                event_key
-            ))
-        })?;
+    {
+        let mut raw_bytes = hex::decode(raw_hex)
+            .map_err(|e| RastiError::InvalidRequest(format!("Invalid hex in 'pdu': {e}")))?;
 
-    let mut raw_bytes = hex::decode(raw_hex)
-        .map_err(|e| RastiError::InvalidRequest(format!("Invalid hex in 'pdu': {e}")))?;
-
-    // Patch 2-byte LongTID at offset [3..5] for RNC PCAP initiation frames
-    if !is_bsc {
-        if raw_bytes.len() < 5 {
-            return Err(RastiError::InvalidRequest(
-                "RNC PCAP raw PDU too short to patch 2-byte LongTID".into(),
-            ));
+        if !is_bsc {
+            if raw_bytes.len() < 5 {
+                return Err(RastiError::InvalidRequest(
+                    "RNC PCAP raw PDU too short to patch 2-byte LongTID".into(),
+                ));
+            }
+            let tid = GLOBAL_TID.fetch_add(1, Ordering::Relaxed) & 0x7FFF;
+            raw_bytes[3..5].copy_from_slice(&tid.to_be_bytes());
         }
-        let tid = GLOBAL_TID.fetch_add(1, Ordering::Relaxed);
-        raw_bytes[3..5].copy_from_slice(&tid.to_be_bytes());
-    }
+        raw_bytes
+    } else if !is_bsc {
+        let tid = GLOBAL_TID.fetch_add(1, Ordering::Relaxed) & 0x7FFF;
+        crate::codec::pcap::encode_position_initiation_request(init_event, tid)
+            .map_err(|e| RastiError::InvalidRequest(format!("PCAP APER encode failed: {e}")))?
+    } else {
+        return Err(RastiError::InvalidRequest(format!(
+            "Raw 'pdu' hex string missing in event '{}' (BSC encoder not yet enabled)",
+            event_key
+        )));
+    };
+
+    debug!(
+        pdu_hex = %hex::encode(&initial_bytes),
+        bytes = initial_bytes.len(),
+        "[ >>> SS7  ] Encoded initial request PDU"
+    );
 
     let timeout_sec = state
         .cfg
@@ -209,7 +281,7 @@ async fn execute_locate_pipeline(
             routing_context: route.routing_context,
             calling_ssn,
             called_ssn,
-            initial_payload: Bytes::from(raw_bytes),
+            initial_payload: Bytes::from(initial_bytes),
             scenario_events: events,
             timeout: Duration::from_secs(timeout_sec),
         })

@@ -4,6 +4,7 @@ mod error;
 mod sigtran;
 mod storage;
 mod transport;
+mod codec;
 
 use api::handler::{handle_locate_trigger, AppState};
 use axum::routing::post;

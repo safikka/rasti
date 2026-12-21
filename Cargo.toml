@@ -3,35 +3,57 @@ name = "rasti"
 version = "0.1.0"
 edition = "2024"
 description = "RAN & SIGTRAN Test Injector — Stateful RNC/BSC Simulator"
+default-run = "rasti"
 
 [dependencies]
-# Async Runtime & Utilities
+# Async Runtime & Lock-Free Concurrency
 tokio = { version = "1.43", features = ["full"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 bytes = "1.9"
 dashmap = "6.1"
 
-# Transport Layer (Linux lksctp)
+# Transport Layer (Linux lksctp & Low-Level Socket FFI)
 async-sctp = "1.1.0"
-socket2 = "0.5"
+libc = "0.2"
 
-# HTTP Server (Control Plane)
+# Control Plane (HTTP Trigger Gateway)
 axum = "0.8"
 
-# Database (Scenario Repository)
+# Persistence Layer (Test Scenario Repository)
 mongodb = "3.1"
 
-# Serialization & Config (Minimal SBOM)
+# Serialization, Configuration & Encoding
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 toml = "0.8"
 hex = "0.4"
 uuid = { version = "1.11", features = ["v4"] }
 
-# Error Handling & Observability
+# Error Handling & Structured Observability
 thiserror = "2.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
-tracing-appender = "0.2"
 
-libc = "0.2"
+# Telco ASN.1 Runtime (APER / UPER Codecs for PCAP & RRLP)
+rasn = "0.30.0"
+
+# Offline Codegen Tooling (Excluded from standard production builds)
+rasn-compiler = { version = "0.16.0", optional = true }
+
+[features]
+default = []
+codegen = ["dep:rasn-compiler"]
+
+# Main Simulator Binary
+[[bin]]
+name = "rasti"
+path = "src/main.rs"
+
+# Offline ASN.1-to-Rust Code Generator
+[[bin]]
+name = "asn_gen"
+path = "src/tools/asn_gen.rs"
+required-features = ["codegen"]
+
+[profile.dev]
+debug = "line-tables-only"
