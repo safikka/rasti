@@ -1,1 +1,12 @@
+# Rust build artifacts
 /target
+
+# Packaged release archives & staging directories
+/dist
+
+# Runtime logs, instance directories & local MongoDB volumes
+/var
+/instances
+/data
+/backups
+

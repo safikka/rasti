@@ -1,0 +1,45 @@
+node_name = "BSC-SIM-01"
+queue_size = 200000
+session_timeout_sec = 30
+
+[log]
+path = "/opt/rasti/var/log/rasti.log"
+rotate_size_mb = 10
+
+[http_server]
+http_uri = "0.0.0.0:4101"
+http_endpoint = "/api/v1/locate"
+http_timeout_sec = 25
+default_route_type = "bscSubscriberLocation"
+
+[mongo]
+mongo_uri = "mongodb://127.0.0.1:27017"
+mongo_db_name = "smlc_resp_db"
+
+[mongo.collections]
+rncSubscriberLocation = "subscriber_data_rnc"
+bscSubscriberLocation = "subscriber_data_bsc"
+
+[sctp]
+heartbeat_ms = 50000
+
+[[sctp.links]]
+link_id = 1
+mode = "C"
+local_ips = ["192.168.57.14"]
+local_port = 2903
+remote_ips = ["192.168.57.12"]
+remote_port = 2904
+comment = "BSC to SMLC"
+
+[m3ua]
+[m3ua.local_as]
+opc = 2001
+ni = 2
+
+[[m3ua.remote_as]]
+ras_id = 1
+route_type = "bscSubscriberLocation"
+dpc = 3001
+routing_context = 200
+link_ids = [1]

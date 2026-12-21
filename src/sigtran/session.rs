@@ -169,7 +169,7 @@ impl SccpEngine {
         }
     }
 
-        #[instrument(name = "session", skip_all, fields(slr = format!("0x{:06x}", local_slr), link_id = params.link_id))]
+    #[instrument(name = "session", skip_all, fields(slr = format!("0x{:06x}", local_slr), link_id = params.link_id))]
     async fn execute_session_actor(
         &self,
         local_slr: u32,

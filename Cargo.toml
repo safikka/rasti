@@ -33,6 +33,7 @@ uuid = { version = "1.11", features = ["v4"] }
 thiserror = "2.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+tracing-appender = "0.2"
 
 # Telco ASN.1 Runtime (APER / UPER Codecs for PCAP & RRLP)
 rasn = "0.30.0"

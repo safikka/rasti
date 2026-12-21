@@ -5,7 +5,7 @@ curl -i -X POST http://192.168.57.14:4005/api/v1/locate \
     "uuid": "test-bsc-locate-01",
     "type": "bscSubscriberLocation",
     "param": {
-      "simulationId": 2,
+      "simulationId": 1,
       "ismscDid": 1001
     }
   }'

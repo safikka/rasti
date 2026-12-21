@@ -76,7 +76,7 @@ pub async fn handle_locate_trigger(
             if let Some(last_hex) = outcome.received_pdus.last() {
                 if let Ok(raw_bytes) = hex::decode(last_hex) {
                     if req_type == "bscSubscriberLocation" {
-                        match crate::codec::bssmap_le::decode_bssmap_final_pdu(&raw_bytes) {
+                        match crate::codec::bssmap_le::decode_perform_location_response(&raw_bytes) {
                             Ok(crate::codec::bssmap_le::BssmapFinalOutcome::Success {
                                 estimate,
                                 position_data,

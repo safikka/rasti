@@ -1,0 +1,45 @@
+[
+  {
+    "simulationId": 2,
+    "type": "bscSubscriberLocation",
+    "description": "BSC BSSMAP-LE + BSSLAP TA raw PDU injection",
+    "events": {
+      "perform_location_request": {
+        "pdu": "001f2b4401000505011b98d31b13061502fff800404801404301003e04fe87853f"
+      },
+      "connection_oriented": [
+        {
+          "pdu": "003d2a490039010209d31b0117141091205b8a000780050002a001d00050001c1e011b98d31b0113a74a9f011b9dc91a0109064b290109064b29011b9dd459"
+        }
+      ]
+    }
+  },
+  {
+    "simulationId": 5,
+    "type": "bscSubscriberLocation",
+    "description": "BSC BSSMAP-LE + BSSLAP TA structured JSON encoder",
+    "events": {
+      "perform_location_request": {
+        "param": {
+          "location_type": { "location_information": 0 },
+          "cell_identifier": { "cell_id_discriminator": 1, "lac": 4102, "ci": 21138 },
+          "lcs_client_type": 1,
+          "lcs_priority": 1,
+          "lcs_qos": { "horizontal_accuracy": 7, "vertical_accuracy_code": 5, "response_time": 0 },
+          "imsi": "510101234567890",
+          "imei": "860293041234567"
+        }
+      },
+      "connection_oriented": [
+        {
+          "param": {
+            "ta_layer_3": {
+              "message_type": 2,
+              "timing_advance": 4
+            }
+          }
+        }
+      ]
+    }
+  }
+]

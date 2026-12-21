@@ -1,167 +1,42 @@
-use crate::api::dto::{PositionDataOutput, UePositionEstimateOutput};
-use crate::codec::pcap_asn::pcap_common_data_types::{Criticality, TransactionID};
-use crate::codec::pcap_asn::pcap_ies::{
+//! APER encoders for outgoing 3GPP TS 25.453 PCAP request and response PDUs.
+
+use super::pcap_asn::pcap_common_data_types::{Criticality, TransactionID};
+use super::pcap_asn::pcap_ies::{
     AddMeasurementInfo, AnonymousCellIdMeasuredResultsInfoIEExtensions,
-    AnonymousCellIdMeasuredResultsInfoIEExtensionsCriticality, Cause, ClientType,
-    CellIdMeasuredResultsInfo, CellIdMeasuredResultsInfoIEExtensions,
-    CellIdMeasuredResultsInfoList, CellIdMeasuredResultsSets, ClientType as _,
-    GAAltitudeAndDirectionDirectionOfAltitude, GeographicalCoordinates,
-    GeographicalCoordinatesLatitudeSign, NetworkAssistedGPSSuport, PositionData,
-    PositioningPriority, RequestType, RequestTypeAccuracyCode, RequestTypeEvent,
-    RequestTypeReportArea, ResponseTime, RoundTripTime, RoundTripTimeInfoWithType1,
-    UEPositionEstimate, UEPositioningCapability, UERxTxTimeDifferenceType1,
-    UTRANAccessPointPositionAltitude, VerticalAccuracyCode, CPICHRSCP, UCID,
+    AnonymousCellIdMeasuredResultsInfoIEExtensionsCriticality, CellIdMeasuredResultsInfo,
+    CellIdMeasuredResultsInfoIEExtensions, CellIdMeasuredResultsInfoList,
+    CellIdMeasuredResultsSets, ClientType, GeographicalCoordinates,
+    GeographicalCoordinatesLatitudeSign, NetworkAssistedGPSSuport, PositioningPriority,
+    RequestType, RequestTypeAccuracyCode, RequestTypeEvent, RequestTypeReportArea, ResponseTime,
+    RoundTripTime, RoundTripTimeInfoWithType1, UEPositioningCapability,
+    UERxTxTimeDifferenceType1, UTRANAccessPointPositionAltitude, VerticalAccuracyCode, CPICHRSCP,
+    UCID,
 };
-use crate::codec::pcap_asn::pcap_pdu_contents::{
+use super::pcap_asn::pcap_pdu_contents::{
     AnonymousPositionActivationResponseProtocolIEs,
     AnonymousPositionActivationResponseProtocolIEsCriticality,
     AnonymousPositionInitiationRequestProtocolExtensions,
     AnonymousPositionInitiationRequestProtocolExtensionsCriticality,
     AnonymousPositionInitiationRequestProtocolIEs,
     AnonymousPositionInitiationRequestProtocolIEsCriticality, PositionActivationResponse,
-    PositionActivationResponseProtocolIEs, PositionInitiationFailure,
-    PositionInitiationRequest, PositionInitiationRequestProtocolExtensions,
-    PositionInitiationRequestProtocolIEs, PositionInitiationResponse,
+    PositionActivationResponseProtocolIEs, PositionInitiationRequest,
+    PositionInitiationRequestProtocolExtensions, PositionInitiationRequestProtocolIEs,
+};
+use super::types::{
+    PcapMessageEnvelope, PcapPdu, IE_ID_ADD_MEASUREMENT_INFO,
+    IE_ID_CELL_ID_MEASURED_RESULTS_SETS, IE_ID_CLIENT_TYPE, IE_ID_IMEI, IE_ID_IMSI,
+    IE_ID_POSITIONING_PRIORITY, IE_ID_REQUEST_TYPE, IE_ID_RESPONSE_TIME,
+    IE_ID_ROUND_TRIP_TIME_INFO_WITH_TYPE1, IE_ID_UE_POSITIONING_CAPABILITY,
+    IE_ID_UTRAN_CELL_IDENTIFIER, IE_ID_VERTICAL_ACCURACY_CODE, PROC_POSITION_ACTIVATION,
+    PROC_POSITION_INITIATION,
 };
 use rasn::prelude::*;
-use serde_json::{json, Value};
+use serde_json::Value;
 
-/// Top-level 3GPP TS 25.453 PCAP-PDU (extensible CHOICE in APER).
-#[derive(AsnType, Debug, Clone, Decode, Encode)]
-#[rasn(choice, automatic_tags)]
-#[non_exhaustive]
-pub enum PcapPdu {
-    #[rasn(tag(0))]
-    InitiatingMessage(PcapMessageEnvelope),
-    #[rasn(tag(1))]
-    SuccessfulOutcome(PcapMessageEnvelope),
-    #[rasn(tag(2))]
-    UnsuccessfulOutcome(PcapMessageEnvelope),
-    #[rasn(tag(3))]
-    Outcome(PcapMessageEnvelope),
-}
-
-/// PCAP message envelope using TransactionID CHOICE and OpenType OctetString value.
-#[derive(AsnType, Debug, Clone, Decode, Encode)]
-#[rasn(automatic_tags)]
-pub struct PcapMessageEnvelope {
-    #[rasn(value("0..=255"))]
-    pub procedure_code: u8,
-    pub criticality: Criticality,
-    pub transaction_id: TransactionID,
-    pub value: OctetString,
-}
-
-// 3GPP TS 25.453 Procedure & IE Identifiers
-pub const PROC_POSITION_INITIATION: u8 = 9;
-pub const PROC_POSITION_ACTIVATION: u8 = 10;
-
-// ID Cause
-const IE_ID_CAUSE: u16 = 1;
-
-// Position Initiation Request
-const IE_ID_UE_POSITION_ESTIMATE: u16 = 18;
-const IE_ID_VERTICAL_ACCURACY_CODE: u16 = 25;
-const IE_ID_REQUEST_TYPE: u16 = 28;
-const IE_ID_UE_POSITIONING_CAPABILITY: u16 = 29;
-const IE_ID_UTRAN_CELL_IDENTIFIER: u16 = 30;
-const IE_ID_RESPONSE_TIME: u16 = 31;
-const IE_ID_POSITIONING_PRIORITY: u16 = 32;
-const IE_ID_CLIENT_TYPE: u16 = 33;
-const IE_ID_POSITION_DATA: u16 = 40;
-const IE_ID_IMSI: u16 = 128;
-const IE_ID_IMEI: u16 = 129;
-
-// Position Activation Response
-const IE_ID_CELL_ID_MEASURED_RESULTS_SETS: u16 = 20;
-const IE_ID_ROUND_TRIP_TIME_INFO_WITH_TYPE1: u16 = 64;
-const IE_ID_ADD_MEASUREMENT_INFO: u16 = 67;
-
-pub struct DecodedPositionInitiation {
-    pub estimate: UePositionEstimateOutput,
-    pub position_data: PositionDataOutput,
-}
-
-/// Decodes a raw APER PCAP PositionInitiationResponse PDU using generated `pcap_asn` types.
-pub fn decode_position_initiation_response(
-    raw_pdu: &[u8],
-) -> Result<DecodedPositionInitiation, String> {
-    let pdu: PcapPdu = rasn::aper::decode(raw_pdu)
-        .map_err(|e| format!("Failed decoding PCAP APER envelope: {e}"))?;
-
-    let env = match pdu {
-        PcapPdu::SuccessfulOutcome(env) if env.procedure_code == PROC_POSITION_INITIATION => env,
-        _ => {
-            return Err(
-                "Expected PCAP SuccessfulOutcome for procedureCode 9 (PositionInitiation)".into(),
-            )
-        }
-    };
-
-    let body: PositionInitiationResponse = rasn::aper::decode(env.value.as_ref())
-        .map_err(|e| format!("Failed decoding PositionInitiationResponse IEs: {e}"))?;
-
-    let mut estimate = UePositionEstimateOutput {
-        gad_polygon: json!({}),
-        ..Default::default()
-    };
-    let mut position_data = PositionDataOutput::default();
-
-    for ie in body.protocol_ies.0 {
-        match ie.id {
-            IE_ID_UE_POSITION_ESTIMATE => {
-                let shape: UEPositionEstimate = rasn::aper::decode(ie.value.as_bytes())
-                    .map_err(|e| format!("Failed decoding UE-PositionEstimate IE: {e}"))?;
-                estimate = map_estimate_to_output(&shape);
-            }
-            IE_ID_POSITION_DATA => {
-                if let Ok(pdata) = rasn::aper::decode::<PositionData>(ie.value.as_bytes()) {
-                    let raw = pdata.positioning_data_discriminator.0.as_raw_slice();
-                    if !raw.is_empty() {
-                        position_data.positioning_method_and_usage = raw[0] as i32;
-                    }
-                } else {
-                    let bytes = ie.value.as_bytes();
-                    if bytes.len() >= 2 {
-                        position_data.positioning_method_and_usage = bytes[1] as i32;
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    Ok(DecodedPositionInitiation {
-        estimate,
-        position_data,
-    })
-}
-
-/// Decodes a raw APER PCAP PositionInitiationFailure (0x40 0x09) PDU to extract the SAS Cause IE.
-pub fn decode_position_initiation_failure(raw_pdu: &[u8]) -> Result<String, String> {
-    let pdu: PcapPdu = rasn::aper::decode(raw_pdu)
-        .map_err(|e| format!("Failed decoding PCAP failure envelope: {e}"))?;
-
-    let env = match pdu {
-        PcapPdu::UnsuccessfulOutcome(env) if env.procedure_code == PROC_POSITION_INITIATION => env,
-        _ => return Err("Expected PCAP UnsuccessfulOutcome for procedureCode 9".into()),
-    };
-
-    let body: PositionInitiationFailure = rasn::aper::decode(env.value.as_ref())
-        .map_err(|e| format!("Failed decoding PositionInitiationFailure IEs: {e}"))?;
-
-    for ie in body.protocol_ies.0 {
-        if ie.id == IE_ID_CAUSE {
-            if let Ok(cause) = rasn::aper::decode::<Cause>(ie.value.as_bytes()) {
-                return Ok(format!("SAS rejected PositionInitiation: {:?}", cause));
-            }
-        }
-    }
-
-    Ok("SAS rejected PositionInitiation (PCAP 0x40 UnsuccessfulOutcome)".into())
-}
-
-/// Encodes a structured JSON `position_initiation_request` event into APER PCAP bytes.
+/// Encodes a structured JSON `position_initiation_request` event into APER-encoded PCAP PDU bytes.
+///
+/// Maps mandatory (`RequestType`, `UC-ID`) and optional Information Elements, along with TBCD-encoded
+/// `IMSI` and `IMEI` protocol extensions, into an `InitiatingMessage` envelope (procedure code 9).
 pub fn encode_position_initiation_request(
     event_json: &Value,
     long_tid: u16,
@@ -172,7 +47,7 @@ pub fn encode_position_initiation_request(
 
     let mut ies: Vec<AnonymousPositionInitiationRequestProtocolIEs> = Vec::new();
 
-    // 1. Mandatory IE: RequestType (ID 16)
+    // 1. Mandatory IE: RequestType
     let req_type_obj = param
         .get("request_type")
         .ok_or_else(|| "Missing 'request_type' in position_initiation_request.param".to_string())?;
@@ -210,7 +85,7 @@ pub fn encode_position_initiation_request(
         ),
     ));
 
-    // 2. Mandatory IE: UC-ID / utran_cell_identifier (ID 25)
+    // 2. Mandatory IE: UC-ID / utran_cell_identifier
     let cell_obj = param.get("utran_cell_identifier").ok_or_else(|| {
         "Missing 'utran_cell_identifier' in position_initiation_request.param".to_string()
     })?;
@@ -235,7 +110,7 @@ pub fn encode_position_initiation_request(
         ),
     ));
 
-    // 3. Optional IE: UE-PositioningCapability (ID 21)
+    // 3. Optional IE: UE-PositioningCapability
     if let Some(cap_obj) = param.get("ue_positioning_capability") {
         let gps_supp = match cap_obj
             .get("network_assisted_gps_support")
@@ -291,7 +166,7 @@ pub fn encode_position_initiation_request(
         ));
     }
 
-    // 4. Optional IE: VerticalAccuracyCode (ID 27)
+    // 4. Optional IE: VerticalAccuracyCode
     if let Some(v_acc) = param.get("vertical_accuracy_code").and_then(|v| v.as_u64()) {
         let vac_ie = VerticalAccuracyCode(v_acc.min(127) as u8);
         ies.push(AnonymousPositionInitiationRequestProtocolIEs::new(
@@ -304,7 +179,7 @@ pub fn encode_position_initiation_request(
         ));
     }
 
-    // 5. Optional IE: ResponseTime (ID 17)
+    // 5. Optional IE: ResponseTime
     if let Some(rt_val) = param.get("response_time").and_then(|v| v.as_i64()) {
         let rt_enum = match rt_val {
             1 => ResponseTime::delay_tolerant,
@@ -320,7 +195,7 @@ pub fn encode_position_initiation_request(
         ));
     }
 
-    // 6. Optional IE: PositioningPriority (ID 13)
+    // 6. Optional IE: PositioningPriority
     if let Some(prio_val) = param.get("positioning_priority").and_then(|v| v.as_i64()) {
         let prio_enum = match prio_val {
             0 => PositioningPriority::high_priority,
@@ -336,7 +211,7 @@ pub fn encode_position_initiation_request(
         ));
     }
 
-    // 7. Optional IE: ClientType (ID 3)
+    // 7. Optional IE: ClientType
     if let Some(ct_val) = param.get("client_type").and_then(|v| v.as_i64()) {
         let ct_enum = match ct_val {
             0 => ClientType::emergency_services,
@@ -356,7 +231,7 @@ pub fn encode_position_initiation_request(
         ));
     }
 
-    // 8. Optional ProtocolExtensions: IMSI (ID 46) & IMEI (ID 47) TBCD-encoded OctetStrings
+    // 8. Optional ProtocolExtensions: IMSI & IMEI TBCD-encoded OctetStrings
     let mut ext_list: Vec<AnonymousPositionInitiationRequestProtocolExtensions> = Vec::new();
     if let Some(ext_obj) = event_json.get("protocol_extensions") {
         if let Some(imsi_str) = ext_obj.get("imsi").and_then(|v| v.as_str()) {
@@ -401,7 +276,10 @@ pub fn encode_position_initiation_request(
     rasn::aper::encode(&pdu).map_err(|e| format!("Failed encoding top-level PCAP PDU: {e}"))
 }
 
-/// Encodes a structured JSON `position_activation[i]` element into APER PCAP PositionActivationResponse bytes.
+/// Encodes a structured JSON `position_activation` element into APER-encoded `PositionActivationResponse` bytes.
+///
+/// Builds the `CellIdMeasuredResultsSets` IE containing UTRAN cell identifiers, WGS84 access point
+/// coordinates scaled to 3GPP TS 23.032 GAD integers, and optional RTT / CPICH RSCP measurement extensions.
 pub fn encode_position_activation_response(
     step_json: &Value,
     long_tid: u16,
@@ -551,8 +429,7 @@ pub fn encode_position_activation_response(
         }
     }
 
-    let body =
-        PositionActivationResponse::new(PositionActivationResponseProtocolIEs(ies), None);
+    let body = PositionActivationResponse::new(PositionActivationResponseProtocolIEs(ies), None);
     let body_bytes = rasn::aper::encode(&body)
         .map_err(|e| format!("Failed encoding PositionActivationResponse body: {e}"))?;
 
@@ -567,7 +444,10 @@ pub fn encode_position_activation_response(
         .map_err(|e| format!("Failed encoding top-level PositionActivationResponse PDU: {e}"))
 }
 
-/// Encodes an ASCII digit string (IMSI/IMEI) into 3GPP TBCD octet format.
+/// Encodes an ASCII digit string (such as an IMSI or IMEI) into 3GPP Telephony Binary Coded Decimal (TBCD) octets.
+///
+/// Packs pairs of decimal digits in swapped nibble order (low nibble first), padding odd-length
+/// strings with `0xF` in the high nibble of the final octet.
 fn encode_tbcd(digits: &str) -> Vec<u8> {
     let clean: Vec<u8> = digits
         .bytes()
@@ -584,181 +464,3 @@ fn encode_tbcd(digits: &str) -> Vec<u8> {
     out
 }
 
-fn convert_coords(coords: &GeographicalCoordinates) -> (f64, f64) {
-    let mut lat = (coords.latitude as f64) * 90.0 / 8_388_608.0; // 2^23
-    if coords.latitude_sign == GeographicalCoordinatesLatitudeSign::south {
-        lat = -lat;
-    }
-    let lon = (coords.longitude as f64) * 360.0 / 16_777_216.0; // 2^24
-
-    let lat_rounded = (lat * 1_000_000.0).round() / 1_000_000.0;
-    let lon_rounded = (lon * 1_000_000.0).round() / 1_000_000.0;
-    (lat_rounded, lon_rounded)
-}
-
-fn map_estimate_to_output(shape: &UEPositionEstimate) -> UePositionEstimateOutput {
-    let mut out = UePositionEstimateOutput {
-        gad_polygon: json!({}),
-        ..Default::default()
-    };
-
-    match shape {
-        UEPositionEstimate::point(p) => {
-            let (lat, lon) = convert_coords(&p.geographical_coordinates);
-            out.type_of_shape = 0;
-            out.degrees_of_latitude = lat;
-            out.degrees_of_longitude = lon;
-        }
-        UEPositionEstimate::pointWithUnCertainty(p) => {
-            let (lat, lon) = convert_coords(&p.geographical_coordinates);
-            out.type_of_shape = 1;
-            out.degrees_of_latitude = lat;
-            out.degrees_of_longitude = lon;
-            out.uncertainty_code = p.uncertainty_code as i32;
-        }
-        UEPositionEstimate::polygon(points) => {
-            out.type_of_shape = 5;
-            let pts: Vec<_> = points
-                .0
-                .iter()
-                .map(|pt| {
-                    let (lat, lon) = convert_coords(&pt.geographical_coordinates);
-                    json!({
-                        "degreesOfLatitude": lat,
-                        "degreesOfLongitude": lon
-                    })
-                })
-                .collect();
-
-            if let Some(first) = points.0.first() {
-                let (lat, lon) = convert_coords(&first.geographical_coordinates);
-                out.degrees_of_latitude = lat;
-                out.degrees_of_longitude = lon;
-            }
-            out.gad_polygon = json!({ "points": pts });
-        }
-        UEPositionEstimate::pointWithUncertaintyEllipse(p) => {
-            let (lat, lon) = convert_coords(&p.geographical_coordinates);
-            out.type_of_shape = 3;
-            out.degrees_of_latitude = lat;
-            out.degrees_of_longitude = lon;
-            out.uncertainty_semi_major = p.uncertainty_ellipse.uncertainty_semi_major as i32;
-            out.uncertainty_semi_minor = p.uncertainty_ellipse.uncertainty_semi_minor as i32;
-            out.orientation_of_major_axis =
-                p.uncertainty_ellipse.orientation_of_major_axis as i32;
-            out.confidence = p.confidence as i32;
-        }
-        UEPositionEstimate::pointWithAltitude(p) => {
-            let (lat, lon) = convert_coords(&p.geographical_coordinates);
-            let mut alt = p.altitude_and_direction.altitude as i32;
-            if p.altitude_and_direction.direction_of_altitude
-                == GAAltitudeAndDirectionDirectionOfAltitude::depth
-            {
-                alt = -alt;
-            }
-            out.type_of_shape = 8;
-            out.degrees_of_latitude = lat;
-            out.degrees_of_longitude = lon;
-            out.altitude = alt;
-        }
-                UEPositionEstimate::pointWithAltitudeAndUncertaintyEllipsoid(p) => {
-            let (lat, lon) = convert_coords(&p.geographical_coordinates);
-            let mut alt = p.altitude_and_direction.altitude as i32;
-            if p.altitude_and_direction.direction_of_altitude
-                == GAAltitudeAndDirectionDirectionOfAltitude::depth
-            {
-                alt = -alt;
-            }
-            out.type_of_shape = 9;
-            out.degrees_of_latitude = lat;
-            out.degrees_of_longitude = lon;
-            out.altitude = alt;
-            out.uncertainty_semi_major = p.uncertainty_ellipse.uncertainty_semi_major as i32;
-            out.uncertainty_semi_minor = p.uncertainty_ellipse.uncertainty_semi_minor as i32;
-            out.orientation_of_major_axis =
-                p.uncertainty_ellipse.orientation_of_major_axis as i32;
-            out.uncertainty_altitude = p.uncertainty_altitude as i32;
-            out.confidence = p.confidence as i32;
-        }
-        UEPositionEstimate::ellipsoidArc(p) => {
-            let (lat, lon) = convert_coords(&p.geographical_coordinates);
-            out.type_of_shape = 10;
-            out.degrees_of_latitude = lat;
-            out.degrees_of_longitude = lon;
-            out.inner_radius = p.inner_radius as i32;
-            out.uncertainty_radius = p.uncertainty_radius as i32;
-            out.offset_angle = p.offset_angle as i32;
-            out.included_angle = p.included_angle as i32;
-            out.confidence = p.confidence as i32;
-        }
-    }
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_decode_point_with_uncertainty_from_pcap_asn() {
-        let hex_pdu = "200920000017000002001200091020e21780983f1a4400284003401260";
-        let bytes = hex::decode(hex_pdu).expect("valid hex");
-        let decoded = decode_position_initiation_response(&bytes).expect("valid PCAP APER PDU");
-
-        assert_eq!(decoded.estimate.type_of_shape, 1);
-        assert_eq!(decoded.estimate.degrees_of_latitude, 0.620974);
-        assert_eq!(decoded.estimate.degrees_of_longitude, 34.096627);
-        assert_eq!(decoded.estimate.uncertainty_code, 34);
-    }
-
-    #[test]
-    fn test_decode_polygon_from_pcap_asn() {
-        let hex_pdu = "2009200004470000020012003927026764809671dd0a681f809727710a69338097dd810a6aa0809893fa0a693780994aad0a6898809a00d40a6829809ab6cd0a67c1809b6cb500284003401260";
-        let bytes = hex::decode(hex_pdu).expect("valid hex");
-        let decoded = decode_position_initiation_response(&bytes).expect("valid PCAP Polygon PDU");
-
-        assert_eq!(decoded.estimate.type_of_shape, 5);
-        assert_eq!(
-            decoded.estimate.gad_polygon["points"]
-                .as_array()
-                .unwrap()
-                .len(),
-            8
-        );
-    }
-
-    #[test]
-    fn test_encode_position_initiation_request_from_json() {
-        let sample = json!({
-            "transaction_id": 52,
-            "procedure_code": 9,
-            "type_of_msg": 0,
-            "param": {
-                "request_type": { "event": 1, "report_area": 1, "horizontal_accuracy_code": 7 },
-                "utran_cell_identifier": { "rnc_id": 4, "c_id": 21138 },
-                "ue_positioning_capability": {
-                    "standalone_location_methods_supported": true,
-                    "ue_based_otdoa_supported": false,
-                    "network_assisted_gps_support": 0,
-                    "support_gps_timing_of_cell_frame": false,
-                    "support_for_ipdl": false,
-                    "support_for_rxtx_time_diff": false,
-                    "support_for_ue_agps_in_cell_pch": true,
-                    "support_for_sfnsfn_time_diff": false
-                },
-                "vertical_accuracy_code": 5,
-                "response_time": 0,
-                "positioning_priority": 1,
-                "client_type": 1
-            },
-            "protocol_extensions": {
-                "imsi": "510101234567895",
-                "imei": "860293041234567"
-            }
-        });
-
-        let encoded = encode_position_initiation_request(&sample, 0x0034)
-            .expect("encode PositionInitiationRequest");
-        assert!(encoded.starts_with(&[0x00, 0x09]));
-    }
-}
