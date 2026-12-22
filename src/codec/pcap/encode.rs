@@ -10,7 +10,7 @@ use super::pcap_asn::pcap_ies::{
     RequestType, RequestTypeAccuracyCode, RequestTypeEvent, RequestTypeReportArea, ResponseTime,
     RoundTripTime, RoundTripTimeInfoWithType1, UEPositioningCapability,
     UERxTxTimeDifferenceType1, UTRANAccessPointPositionAltitude, VerticalAccuracyCode, CPICHRSCP,
-    UCID,
+    UCID, Cause, CauseRadioNetwork, CauseTransport, CauseProtocol, CauseMisc,
 };
 use super::pcap_asn::pcap_pdu_contents::{
     AnonymousPositionActivationResponseProtocolIEs,
@@ -18,16 +18,34 @@ use super::pcap_asn::pcap_pdu_contents::{
     AnonymousPositionInitiationRequestProtocolExtensions,
     AnonymousPositionInitiationRequestProtocolExtensionsCriticality,
     AnonymousPositionInitiationRequestProtocolIEs,
-    AnonymousPositionInitiationRequestProtocolIEsCriticality, PositionActivationResponse,
-    PositionActivationResponseProtocolIEs, PositionInitiationRequest,
-    PositionInitiationRequestProtocolExtensions, PositionInitiationRequestProtocolIEs,
+    AnonymousPositionInitiationRequestProtocolIEsCriticality, 
+    AnonymousPositionActivationFailureProtocolIEs,
+    AnonymousPositionActivationFailureProtocolIEsCriticality,
+    PositionActivationResponse,
+    PositionActivationResponseProtocolIEs, 
+    PositionInitiationRequest,
+    PositionInitiationRequestProtocolIEs,
+    PositionInitiationRequestProtocolExtensions, 
+    PositionActivationFailure,
+    PositionActivationFailureProtocolIEs,
 };
 use super::types::{
-    PcapMessageEnvelope, PcapPdu, IE_ID_ADD_MEASUREMENT_INFO,
-    IE_ID_CELL_ID_MEASURED_RESULTS_SETS, IE_ID_CLIENT_TYPE, IE_ID_IMEI, IE_ID_IMSI,
-    IE_ID_POSITIONING_PRIORITY, IE_ID_REQUEST_TYPE, IE_ID_RESPONSE_TIME,
-    IE_ID_ROUND_TRIP_TIME_INFO_WITH_TYPE1, IE_ID_UE_POSITIONING_CAPABILITY,
-    IE_ID_UTRAN_CELL_IDENTIFIER, IE_ID_VERTICAL_ACCURACY_CODE, PROC_POSITION_ACTIVATION,
+    PcapMessageEnvelope, 
+    PcapPdu, 
+    IE_ID_ADD_MEASUREMENT_INFO,
+    IE_ID_CELL_ID_MEASURED_RESULTS_SETS, 
+    IE_ID_CLIENT_TYPE, 
+    IE_ID_IMEI, 
+    IE_ID_IMSI,
+    IE_ID_POSITIONING_PRIORITY, 
+    IE_ID_REQUEST_TYPE, 
+    IE_ID_RESPONSE_TIME,
+    IE_ID_ROUND_TRIP_TIME_INFO_WITH_TYPE1, 
+    IE_ID_UE_POSITIONING_CAPABILITY,
+    IE_ID_UTRAN_CELL_IDENTIFIER, 
+    IE_ID_VERTICAL_ACCURACY_CODE,
+    IE_ID_CAUSE, 
+    PROC_POSITION_ACTIVATION,
     PROC_POSITION_INITIATION,
 };
 use rasn::prelude::*;
@@ -284,6 +302,20 @@ pub fn encode_position_activation_response(
     step_json: &Value,
     long_tid: u16,
 ) -> Result<Vec<u8>, String> {
+    let msg_type = step_json
+        .get("type_of_msg")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(1);
+
+    if msg_type == 2
+        || step_json
+            .get("param")
+            .and_then(|p| p.get("id_cause").or_else(|| p.get("cause")))
+            .is_some()
+    {
+        return encode_position_activation_failure(step_json, long_tid);
+    }
+
     let param = step_json
         .get("param")
         .ok_or_else(|| "Missing 'param' object in position_activation element".to_string())?;
@@ -353,7 +385,6 @@ pub fn encode_position_activation_response(
                 let coords = GeographicalCoordinates::new(lat_sign, raw_lat, raw_lon, None);
                 let ap_pos = UTRANAccessPointPositionAltitude::new(coords, None, None);
 
-                // Optional IE Extensions: RoundTripTimeInfoWithType1 & AddMeasurementInfo
                 let mut item_exts: Vec<AnonymousCellIdMeasuredResultsInfoIEExtensions> = Vec::new();
                 if let Some(ext_obj) = item.get("extensions") {
                     if let Some(rtt_obj) = ext_obj.get("round_trip_time_info_with_type1") {
@@ -442,6 +473,82 @@ pub fn encode_position_activation_response(
 
     rasn::aper::encode(&pdu)
         .map_err(|e| format!("Failed encoding top-level PositionActivationResponse PDU: {e}"))
+}
+
+fn encode_position_activation_failure(
+    step_json: &Value,
+    long_tid: u16,
+) -> Result<Vec<u8>, String> {
+    let param = step_json.get("param").ok_or_else(|| {
+        "Missing 'param' object in position_activation failure element".to_string()
+    })?;
+
+    let cause_obj = param
+        .get("id_cause")
+        .or_else(|| param.get("cause"))
+        .ok_or_else(|| "Missing 'id_cause' in PositionActivationFailure param".to_string())?;
+
+    let cause_type = cause_obj
+        .get("cause_type")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(3);
+    let val = cause_obj
+        .get("value")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+
+    let cause = match cause_type {
+        0 => Cause::radioNetwork(match val {
+            0 => CauseRadioNetwork::invalid_reference_information,
+            1 => CauseRadioNetwork::information_temporarily_not_available,
+            2 => CauseRadioNetwork::information_provision_not_supported_for_the_object,
+            3 => CauseRadioNetwork::position_calculation_error_invalid_GPS_measured_results,
+            4 => CauseRadioNetwork::position_calculation_error_invalid_CellID_measured_results,
+            _ => CauseRadioNetwork::invalid_reference_information,
+        }),
+        1 => Cause::transport(match val {
+            0 => CauseTransport::transport_resource_unavailable,
+            _ => CauseTransport::unspecified,
+        }),
+        2 => Cause::protocol(match val {
+            0 => CauseProtocol::transfer_syntax_error,
+            1 => CauseProtocol::abstract_syntax_error_reject,
+            2 => CauseProtocol::abstract_syntax_error_ignore_and_notify,
+            3 => CauseProtocol::message_not_compatible_with_receiver_state,
+            4 => CauseProtocol::semantic_error,
+            6 => CauseProtocol::abstract_syntax_error_falsely_constructed_message,
+            _ => CauseProtocol::unspecified,
+        }),
+        _ => Cause::misc(match val {
+            0 => CauseMisc::processing_overload,
+            1 => CauseMisc::hardware_failure,
+            2 => CauseMisc::o_and_m_intervention,
+            _ => CauseMisc::unspecified,
+        }),
+    };
+
+    let cause_bytes = rasn::aper::encode(&cause)
+        .map_err(|e| format!("Failed encoding PCAP Cause IE: {e}"))?;
+
+    let ies = vec![AnonymousPositionActivationFailureProtocolIEs::new(
+        IE_ID_CAUSE,
+        AnonymousPositionActivationFailureProtocolIEsCriticality::ignore,
+        Any::new(cause_bytes),
+    )];
+
+    let body = PositionActivationFailure::new(PositionActivationFailureProtocolIEs(ies), None);
+    let body_bytes = rasn::aper::encode(&body)
+        .map_err(|e| format!("Failed encoding PositionActivationFailure body: {e}"))?;
+
+    let pdu = PcapPdu::UnsuccessfulOutcome(PcapMessageEnvelope {
+        procedure_code: PROC_POSITION_ACTIVATION,
+        criticality: Criticality::reject,
+        transaction_id: TransactionID::longTID(long_tid & 0x7FFF),
+        value: OctetString::from(body_bytes),
+    });
+
+    rasn::aper::encode(&pdu)
+        .map_err(|e| format!("Failed encoding top-level PositionActivationFailure PDU: {e}"))
 }
 
 /// Encodes an ASCII digit string (such as an IMSI or IMEI) into 3GPP Telephony Binary Coded Decimal (TBCD) octets.

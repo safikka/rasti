@@ -287,7 +287,7 @@ fn configure_heartbeat(fd: RawFd, hb_ms: u32) {
         return;
     }
 
-    #[repr(C)]
+    #[repr(C, packed)]
     struct SctpPaddrParams {
         spp_assoc_id: i32,
         spp_address: libc::sockaddr_storage,
@@ -305,6 +305,8 @@ fn configure_heartbeat(fd: RawFd, hb_ms: u32) {
     const SPP_HB_ENABLE: u32 = 1 << 0;
 
     let mut params: SctpPaddrParams = unsafe { std::mem::zeroed() };
+    // Linux kernel requires valid address family (AF_INET wildcard 0.0.0.0:0)
+    params.spp_address.ss_family = libc::AF_INET as libc::sa_family_t;
     params.spp_hbinterval = hb_ms;
     params.spp_flags = SPP_HB_ENABLE;
 
@@ -326,3 +328,4 @@ fn configure_heartbeat(fd: RawFd, hb_ms: u32) {
         );
     }
 }
+

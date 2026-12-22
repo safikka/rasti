@@ -1,276 +1,368 @@
 # RASTI — Deployment Guideline (Rocky Linux 9.9)
 
-This document provides step-by-step instructions to provision a clean **Rocky Linux 9.9** virtual machine from scratch, configure kernel SCTP support, deploy **RASTI** (RNC/BSC SIGTRAN & RAN Simulator) alongside **MongoDB** using Docker Compose, seed simulation scenarios, and execute an end-to-end HTTP trigger test.
+This document provides complete instructions for provisioning a clean **Rocky Linux 9.9** virtual machine, deploying **RASTI** (RNC/BSC SIGTRAN & RAN Simulator) and **MongoDB** via Podman Compose, managing configurations and logs, executing test triggers, scaling nodes, and troubleshooting common lab issues.
 
 ---
 
-## 1. Host Prerequisites & OS Preparation (Rocky Linux 9.9)
+## 1. Package Directory Layout
 
-### 1.1 Enable Kernel `sctp` Module
-Docker containers share the host Linux kernel. The `sctp` kernel module must be loaded and persisted on the Rocky Linux 9.9 host before starting any RASTI containers.
+Extracting the release archive (`rasti-<VERSION>.tar.bz2`) produces the following clean layout:
 
-```bash
-# Load the sctp kernel module immediately and configure auto-load at boot
-sudo modprobe sctp
-echo "sctp" | sudo tee /etc/modules-load.d/sctp.conf
-
-# Verify that the module is active
-lsmod | grep sctp
+```text
+rasti-<VERSION>/
+├── bin/
+│   └── rasti                     # Stripped release binary
+├── conf/
+│   ├── rasti.bsc.toml            # Base BSC (BSSMAP-LE) configuration template
+│   └── rasti.rnc.toml            # Base RNC (PCAP) configuration template
+├── db/
+│   ├── bsc_example.json          # Default BSC simulation scenarios
+│   └── rnc_example.json          # Default RNC simulation scenarios
+├── docker/
+│   ├── Podmanfile                # Rocky Linux 9 minimal runtime image
+│   └── docker-compose.yml        # Multi-container orchestration (MongoDB + RNC + BSC)
+├── docs/
+│   └── DEPLOYMENT_GUIDELINE.md   # This deployment & operations manual
+├── etc/
+│   ├── backups/                  # MongoDB JSON dumps created by mongo-seed.sh
+│   ├── data/mongo/               # Persistent MongoDB storage volume
+│   └── instances/                # Per-instance runtime logs (rnc-01, bsc-01, ...)
+└── tools/
+    ├── install.sh                # Zero-touch host provisioner & container launcher
+    ├── uninstall.sh              # Safe teardown & cleanup script
+    ├── mongo-seed.sh             # MongoDB schema migration, seed, dump & restore CLI
+    ├── rasti-locate.sh           # HTTP trigger CLI helper for QA & DevOps
+    └── scale-compose.sh          # Helper to scale RNC/BSC instances
 ```
 
-### 1.2 Install Docker Engine & Docker Compose Plugin
-Run the following commands on a clean Rocky Linux 9.9 host:
+---
+
+## 2. Zero-Touch Installation on a Clean Rocky Linux 9.9 VM
+
+1. **Verify and extract the release archive:**
+   ```bash
+   tar -xf rasti-1.5.0.tar.bz2
+   cd rasti-1.5.0
+   ```
+
+2. **Run the automated installer:**
+   ```bash
+   chmod +x tools/*.sh
+   ./tools/install.sh --all
+   ```
+   `install.sh` automatically performs:
+   * Installs missing OS packages (`curl`, `tar`, `gzip`, `jq`, `lksctp-tools`, `kernel-modules-extra`).
+   * Loads and persists the kernel `sctp` module (`/etc/modules-load.d/sctp.conf`).
+   * Installs Podman Engine & Podman Compose v2 plugin and enables `docker.service`.
+   * Disables `firewalld` and sets SELinux to `disabled` so lab SIGTRAN/SCTP traffic and host volume mounts work without friction.
+   * Builds the `rasti` Podman image, starts `rasti-mongo`, `rasti-rnc-01`, and `rasti-bsc-01`, and seeds `smlc_resp_db` (`subscriber_data_rnc` & `subscriber_data_bsc`).
+
+3. **Activate Podman group membership in your current SSH session (if installed as a non-root user):**
+   ```bash
+   newgrp docker
+   ```
+
+### Installer & Uninstaller CLI Reference
+* `./tools/install.sh --check-dep` — Provision OS packages, SCTP module, Podman, and disable firewalld/SELinux only.
+* `./tools/install.sh --up` — Build Podman image and start containers only.
+* `./tools/install.sh --migrate-db` — Re-initialize `smlc_resp_db` indexes and upsert default seed scenarios.
+* `./tools/uninstall.sh` — Stop and remove containers (preserves MongoDB data, logs, and Podman image).
+* `./tools/uninstall.sh --with-image` — Stop containers and remove local `rasti` Podman image.
+* `./tools/uninstall.sh -i -p -y` — Complete factory reset (removes containers, image, `etc/data/mongo`, and instance logs; preserves `etc/backups`).
+
+---
+
+## 3. Configuration Management (`conf/*.toml` & `docker-compose.yml`)
+
+RASTI uses **host networking (`network_mode: host`)**, meaning containers bind directly to the VM's physical/virtual network interface IP.
+
+### 3.1 Configuration Precedence (Important!)
+Settings in `conf/rasti.*.toml` are loaded first, and **environment variables in `docker/docker-compose.yml` override matching `.toml` fields** at startup:
+* `RASTI_NODE_NAME` -> overrides `node_name`
+* `RASTI_OPC` -> overrides `m3ua.local_as.opc`
+* `RASTI_HTTP_URI` -> overrides `http_server.http_uri`
+* `RASTI_MONGO_URI` -> overrides `mongo.mongo_uri`
+* `RASTI_LINK_1_LOCAL_PORT` -> overrides `sctp.links[0].local_port`
+* `RASTI_LINK_1_LOCAL_IPS` -> overrides `sctp.links[0].local_ips`
+
+### 3.2 Editing Configuration & Applying Changes
+1. **Update peer IP/port, DPC, Routing Context, and log path in `conf/rasti.bsc.toml` / `conf/rasti.rnc.toml`:**
+   ```toml
+   [log]
+   path = "/app/var/log/rasti.log"   # Must point to /app/var/log/rasti.log for host volume mapping
+   rotate_size_mb = 10
+
+   [sctp]
+   heartbeat_ms = 5000
+
+   [[sctp.links]]
+   link_id = 1
+   mode = "C"                          # "C" = Client, "S" = Server
+   local_ips = ["192.168.57.20"]       # Host VM IP address
+   local_port = 9001
+   remote_ips = ["192.168.57.122"]     # Peer STP / SAS / iSMLC IP address
+   remote_port = 9001
+
+   [m3ua.local_as]
+   opc = 702
+   ni = 2
+
+   [[m3ua.remote_as]]
+   ras_id = 1
+   route_type = "bscSubscriberLocation"
+   dpc = 1198
+   routing_context = 2130
+   link_ids = [1]
+   ```
+
+2. **Ensure privileged SCTP access and matching ports in `docker/docker-compose.yml`:**
+   ```yaml
+     bsc-01:
+       image: rasti:${RASTI_VERSION:-0.1.0}
+       pull_policy: never
+       container_name: rasti-bsc-01
+       restart: unless-stopped
+       network_mode: host
+       privileged: true
+       security_opt:
+         - seccomp:unconfined
+       environment:
+         RASTI_NODE_NAME: "BSC-SIM-01"
+         RASTI_OPC: "702"
+         RASTI_HTTP_URI: "0.0.0.0:4005"
+         RASTI_LINK_1_LOCAL_PORT: "9001"
+   ```
+
+3. **Apply changes:**
+   * **If you only edited `conf/*.toml`:**
+     ```bash
+     podman-compose -f docker/docker-compose.yml restart rnc-01 bsc-01
+     ```
+   * **If you edited `docker/docker-compose.yml` (ports, OPC, env vars, or flags):**
+     ```bash
+     podman-compose -f docker/docker-compose.yml up -d --force-recreate rnc-01 bsc-01
+     ```
+
+### 3.3 Running Dual-Stack (BSC + RNC) on a Single Container for Quick Lab Testing
+A single RASTI instance can serve both `bscSubscriberLocation` and `rncSubscriberLocation` over one SCTP association by defining both `[[m3ua.remote_as]]` entries in `conf/rasti.bsc.toml`:
+
+```toml
+[[m3ua.remote_as]]
+ras_id = 1
+route_type = "bscSubscriberLocation"
+dpc = 1198
+routing_context = 2130
+link_ids = [1]
+
+[[m3ua.remote_as]]
+ras_id = 2
+route_type = "rncSubscriberLocation"
+dpc = 1198
+routing_context = 2130
+link_ids = [1]
+```
+Restart `bsc-01` (`podman-compose -f docker/docker-compose.yml restart bsc-01`) and trigger both types against port `4005`.
+
+---
+
+## 4. Reading Logs & Service Operations
+
+### 4.1 Live Log Monitoring
+* **From physical host log files (recommended):**
+  ```bash
+  # Tail BSC log
+  tail -f etc/instances/bsc-01/var/log/rasti.log
+
+  # Tail RNC log
+  tail -f etc/instances/rnc-01/var/log/rasti.log
+
+  # Tail both simultaneously
+  tail -f etc/instances/rnc-01/var/log/rasti.log etc/instances/bsc-01/var/log/rasti.log
+  ```
+* **From Podman stdout logs:**
+  ```bash
+  podman logs -f --tail 100 rasti-bsc-01
+  podman logs -f --tail 100 rasti-rnc-01
+  ```
+
+### 4.2 Service Management Commands
+```bash
+# Check container status
+podman-compose -f docker/docker-compose.yml ps
+
+# Stop or start individual nodes
+podman stop rasti-rnc-01
+podman start rasti-rnc-01
+
+# Inspect active environment overrides inside a container
+podman exec rasti-bsc-01 env | grep -E "RASTI_|RUST_LOG"
+```
+
+---
+
+## 5. Executing Test Triggers & Managing Scenarios
+
+### 5.1 Trigger Locate Requests (`./tools/rasti-locate.sh`)
+```bash
+# Trigger BSC scenario (simulationId: 2) on port 4005
+./tools/rasti-locate.sh --simulationId 2 --type bsc --port 4005
+
+# Trigger RNC scenario (simulationId: 1) on port 4006
+./tools/rasti-locate.sh --simulationId 1 --type rnc --port 4006
+```
+
+### 5.2 MongoDB Scenario Backup & Restore (`./tools/mongo-seed.sh`)
+```bash
+# Seed or reset default scenarios in smlc_resp_db
+./tools/mongo-seed.sh init
+
+# Export all scenarios to etc/backups/rasti-YYYYMMDD-HHMMSS/
+./tools/mongo-seed.sh dump
+
+# Restore scenarios from a backup directory
+./tools/mongo-seed.sh restore etc/backups/rasti-20261222-150000
+```
+
+---
+
+## 6. Step-by-Step Walkthrough: From `rasti-<VERSION>.tar.bz2` to Live SS7 Connection
+
+Follow these exact steps from the moment you receive `rasti-<VERSION>.tar.bz2` on a brand-new Rocky Linux 9.9 VM until RASTI is connected to iSAS/iSMLC and answering locate triggers.
+
+### Step 1: Verify Checksum & Extract the Package
+Upload `rasti-1.5.0.tar.bz2` and `rasti-1.5.0.tar.bz2.md5sum` to your working directory (e.g., `/home/firstwap` or `/srv/rasti`), then verify and extract:
 
 ```bash
-sudo dnf install -y dnf-plugins-core tar gzip curl jq
-sudo dnf config-manager --add-repo https://docker.com
-sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
+# 1. Verify file integrity
+md5sum -c rasti-1.5.0.tar.bz2.md5sum
 
-sudo systemctl enable --now docker
-sudo usermod -aG docker \$USER
+# 2. Extract the archive (install bzip2 first if tar complains about bzip2)
+sudo dnf install -y bzip2 tar
+tar -xjf rasti-1.5.0.tar.bz2
+
+# 3. Enter the extracted directory
+cd rasti-1.5.0
+```
+
+### Step 2: Run the Zero-Touch Auto-Installer
+Run `install.sh` once. It will automatically install Podman, Podman Compose, `lksctp-tools`, load the `sctp` kernel module, disable `firewalld` & SELinux, build the container image, launch MongoDB + RNC + BSC containers, and seed the default database (`smlc_resp_db`):
+
+```bash
+chmod +x tools/*.sh
+./tools/install.sh --all
+```
+
+If you ran `install.sh` as a non-root user (like `firstwap`), activate the newly added `docker` group in your current terminal:
+
+```bash
 newgrp docker
 ```
 
-### 1.3 [OPTIONAL - Can be skipped] Configure Host Firewall (`firewalld`)
-Allow inbound/outbound **SCTP** traffic (for SIGTRAN M3UA links to STP/SAS/SMLC) and **TCP** traffic (for the HTTP Control Plane gateway):
+### Step 3: Set Your VM IP, Peer IP, Point Codes & Ports
+Before RASTI can connect to your lab SAS or iSMLC, update two places with your lab network values:
 
-```bash
-# Default ports for 1 RNC instance (HTTP 4001, SCTP 29051) and 1 BSC instance (HTTP 4101, SCTP 29151)
-sudo firewall-cmd --permanent --add-port=4001/tcp
-sudo firewall-cmd --permanent --add-port=4101/tcp
-sudo firewall-cmd --permanent --add-port=29051/sctp
-sudo firewall-cmd --permanent --add-port=29151/sctp
-sudo firewall-cmd --reload
-```
+1. **Edit `conf/rasti.bsc.toml` (and `conf/rasti.rnc.toml` if using RNC):**
+   Set `local_ips` to **this VM's IP** (e.g., `192.168.57.20`), `remote_ips` / `remote_port` to your **SAS/iSMLC peer IP & port** (e.g., `192.168.57.122:9001`), and match `opc`, `dpc`, and `routing_context` with your peer's config:
+   ```toml
+   [log]
+   path = "/app/var/log/rasti.log"
+   rotate_size_mb = 10
 
-*(Note: When scaling to multiple instances, open the corresponding TCP/SCTP port ranges defined in `docker/docker-compose.yml`.)*
+   [sctp]
+   heartbeat_ms = 5000
 
----
+   [[sctp.links]]
+   link_id = 1
+   mode = "C"
+   local_ips = ["192.168.57.20"]       # <-- Replace with THIS VM's IP
+   local_port = 9001
+   remote_ips = ["192.168.57.122"]     # <-- Replace with PEER (iSMLC/SAS) IP
+   remote_port = 9001
 
-## 2. Package Extraction & Network Configuration
+   [m3ua.local_as]
+   opc = 702                           # <-- Replace with RASTI OPC
+   ni = 2
 
-### 2.1 Verify and Extract the Release Archive
-Upload `rasti-<VERSION>-linux-x86_64.tar.bz2` and its `.md5` checksum file to your deployment directory (e.g., `/srv/rasti/`):
-
-```bash
-mkdir -p /srv/rasti && cd /srv/rasti
-md5sum -c rasti-0.1.0-linux-x86_64.tar.bz2.md5sum
-tar -xf rasti-0.1.0-linux-x86_64.tar.bz2
-cd rasti-0.1.0
-```
-
-### 2.2 Configure SIGTRAN / SS7 Parameters
-Edit the base configuration templates to match your lab STP / SAS / SMLC routing plan:
-* **`conf/rasti.rnc.toml`** — RNC simulator template (PCAP / SSN 249)
-* **`conf/rasti.bsc.toml`** — BSC simulator template (BSSMAP-LE / SSN 250)
-
-Key parameters to verify in both files:
-
-```toml
-[log]
-path = "/app/var/log/rasti.log"
-rotate_size_mb = 10
-
-[mongo]
-mongo_uri = "mongodb://127.0.0.1:27017"
-mongo_db_name = "smlc_resp_db"
-
-[mongo.collections]
-rncSubscriberLocation = "subscriber_data_rnc"
-bscSubscriberLocation = "subscriber_data_bsc"
-
-[sctp]
-heartbeat_ms = 50000
-
-[[sctp.links]]
-link_id = 1
-mode = "C"                          # "C" = Client (initiate SCTP), "S" = Server
-local_ips = ["192.168.57.14"]       # Host NIC IP address on Rocky Linux 9.9
-local_port = 29051
-remote_ips = ["192.168.57.11"]      # Peer STP / SAS / SMLC IP address
-remote_port = 2905
-
-[m3ua.local_as]
-opc = 1001                          # Originating Point Code (OPC) for RASTI
-ni = 2                              # Network Indicator (2 = National)
-
-[[m3ua.remote_as]]
-ras_id = 1
-route_type = "rncSubscriberLocation"
-dpc = 2001                          # Destination Point Code (DPC) for SAS / SMLC
-routing_context = 100
-link_ids = [1]
-```
-
----
-
-## 3. Build & Start Containers (`rasti-mongo`, `rnc-01`, `bsc-01`)
-
-### 3.1 Prepare Persistent Host Directories
-Create the persistent data and per-instance log directories prior to starting Compose:
-
-```bash
-mkdir -p data/mongo backups instances/rnc-01/var/log instances/bsc-01/var/log
-```
-
-### 3.2 Build Image and Launch Stack
-```bash
-docker compose -f docker/docker-compose.yml up -d --build
-```
-
-### 3.3 Verify Container Health & M3UA Handshake
-```bash
-docker compose -f docker/docker-compose.yml ps
-docker logs -f rasti-rnc-01
-```
-
-Expected startup log indicators:
-* `[ <<< SS7  ] M3UA: ASP ACTIVE Confirmed!`
-* `RASTI HTTP gateway online addr=0.0.0.0:4001 endpoint=/api/v1/locate`
-
-Per-instance physical log files are simultaneously written to the host at:
-* `instances/rnc-01/var/log/rasti.log`
-* `instances/bsc-01/var/log/rasti.log`
-
----
-
-## 4. Initialize MongoDB (`smlc_resp_db`) & Seed Scenarios
-
-Use the bundled management script `scripts/mongo-seed.sh` to create the `smlc_resp_db` database, create unique indexes on `subscriber_data_rnc` and `subscriber_data_bsc`, and load the default simulation scenarios:
-
-```bash
-./scripts/mongo-seed.sh init
-```
-
-### Additional Scenario Management Commands
-* **Export / Dump all scenarios to JSON:**
-  ```bash
-  ./scripts/mongo-seed.sh dump
-  # Output saved to: backups/rasti-YYYYMMDD-HHMMSS/
-  ```
-* **Restore scenarios from a backup directory:**
-  ```bash
-  ./scripts/mongo-seed.sh restore backups/rasti-20261221-225700
-  ```
-
----
-
-## 5. End-to-End Verification (HTTP Trigger Execution)
-
-### 5.1 Test RNC Scenario (`simulationId: 1` — Native PCAP APER Codec)
-```bash
-curl -s -X POST http://127.0.0 \
-  -H "Content-Type: application/json" \
-  -d '{
-    "version": "1.0",
-    "uuid": "devops-smoke-rnc-01",
-    "type": "rncSubscriberLocation",
-    "param": {
-      "simulationId": 1,
-      "ismscDid": 1001
-    }
-  }' | jq .
-```
-
-### 5.2 Test BSC Scenario (`simulationId: 2` — BSSMAP-LE / BSSLAP TA)
-```bash
-curl -s -X POST http://127.0.0 \
-  -H "Content-Type: application/json" \
-  -d '{
-    "version": "1.0",
-    "uuid": "devops-smoke-bsc-02",
-    "type": "bscSubscriberLocation",
-    "param": {
-      "simulationId": 2,
-      "ismscDid": 1001
-    }
-  }' | jq .
-```
-
-### Expected Response (`HTTP 200 OK`)
-```json
-{
-  "version": "1.1",
-  "uuid": "devops-smoke-rnc-01",
-  "requestUuid": "8d4a3f1e-9b2c-4e8a-a1d2-6c9f0b3e7a11",
-  "type": "rncSubscriberLocation",
-  "isAsync": false,
-  "param": {
-    "uePositionEstimate": {
-      "typeOfShape": 1,
-      "degreesOfLatitude": 0.620974,
-      "degreesOfLongitude": 34.096627,
-      "uncertaintyCode": 34,
-      "uncertaintySemiMajor": 0,
-      "uncertaintySemiMinor": 0,
-      "orientationOfMajorAxis": 0,
-      "altitude": 0,
-      "uncertaintyAltitude": 0,
-      "innerRadius": 0,
-      "uncertaintyRadius": 0,
-      "offsetAngle": 0,
-      "includedAngle": 0,
-      "confidence": 0,
-      "gadPolygon": {}
-    },
-    "positionData": {
-      "positioningMethodAndUsage": 18
-    },
-    "lcsCause": {},
-    "userError": 0,
-    "providerError": 0,
-    "networkError": 0,
-    "deliveryError": 0
-  }
-}
-```
-
----
-
-## 6. Scaling Multi-Instance Nodes (e.g., 10 RNC + 10 BSC)
-
-Because `rasti` supports runtime environment variable overrides, DevOps can scale horizontally without rebuilding the image or duplicating `.toml` configuration files:
-
-1. **Create a log directory for each additional instance:**
-   ```bash
-   mkdir -p instances/rnc-02/var/log instances/bsc-02/var/log
+   [[m3ua.remote_as]]
+   ras_id = 1
+   route_type = "bscSubscriberLocation"
+   dpc = 1198                          # <-- Replace with PEER DPC
+   routing_context = 2130              # <-- Replace with PEER Routing Context
+   link_ids = [1]
    ```
 
-2. **Add the new service block to `docker/docker-compose.yml` with unique ports and OPC:**
+2. **Match the override variables in `docker/docker-compose.yml`:**
+   Open `docker/docker-compose.yml` and ensure `RASTI_OPC`, `RASTI_HTTP_URI`, and `RASTI_LINK_1_LOCAL_PORT` match your `.toml` settings (and that `privileged: true` + `security_opt: [seccomp:unconfined]` are enabled):
    ```yaml
-     rnc-02:
-       image: rasti:\${RASTI_VERSION:-0.1.0}
-       container_name: rasti-rnc-02
+     bsc-01:
+       image: rasti:${RASTI_VERSION:-0.1.0}
+       pull_policy: never
+       container_name: rasti-bsc-01
        restart: unless-stopped
        network_mode: host
-       cap_add:
-         - NET_ADMIN
-         - NET_RAW
-       depends_on:
-         - rasti-mongo
-         - rnc-01
+       privileged: true
+       security_opt:
+         - seccomp:unconfined
        environment:
-         RASTI_NODE_NAME: "RNC-SIM-02"
-         RASTI_OPC: "1002"
-         RASTI_HTTP_URI: "0.0.0.0:4002"
-         RASTI_LINK_1_LOCAL_PORT: "29052"
-       volumes:
-         - ../conf/rasti.rnc.toml:/app/conf/rasti.toml:ro
-         - ../instances/rnc-02/var/log:/app/var/log
+         RASTI_NODE_NAME: "BSC-SIM-01"
+         RASTI_OPC: "702"
+         RASTI_HTTP_URI: "0.0.0.0:4005"
+         RASTI_MONGO_URI: "mongodb://127.0.0.1:27017"
+         RASTI_LINK_1_LOCAL_PORT: "9001"
+         RUST_LOG: "info,rasti=debug"
    ```
 
-3. **Start the new instance without disrupting active containers:**
-   ```bash
-   docker compose -f docker/docker-compose.yml up -d rnc-02
-   ```
+### Step 4: Recreate Containers & Confirm `M3UA: ASP ACTIVE`
+Apply your updated network settings and watch the live log:
+
+```bash
+podman-compose -f docker/docker-compose.yml up -d --force-recreate rnc-01 bsc-01
+tail -f etc/instances/bsc-01/var/log/rasti.log
+```
+
+**Success indicator:** Wait until you see these exact lines in the log (press `Ctrl+C` to exit `tail`):
+```text
+INFO rasti::transport::sctp: SCTP client association established link_id=1
+INFO rasti::sigtran::m3ua: [ <<< SS7  ] M3UA: ASP ACTIVE Confirmed!
+```
+
+### Step 5: Fire Your First End-to-End Locate Request
+With `M3UA: ASP ACTIVE Confirmed!` in the log, send a test locate trigger using the bundled helper script:
+
+```bash
+# Test BSC scenario (simulationId: 2)
+./tools/rasti-locate.sh --simulationId 2 --type bsc --port 4005
+
+# Test RNC scenario (simulationId: 1)
+./tools/rasti-locate.sh --simulationId 1 --type rnc --port 4006
+```
+
+If RASTI returns `HTTP 200 OK` with `uePositionEstimate` (latitude/longitude coordinates) and `userError: 0`, your deployment is 100% operational.
 
 ---
 
-## 7. Troubleshooting
+## 7. Frequently Asked Questions (FAQ) & Troubleshooting
 
-| Symptom | Root Cause | Resolution |
-| :--- | :--- | :--- |
-| `Protocol not supported (os error 93)` on startup | Kernel `sctp` module is not loaded on the host | Run `sudo modprobe sctp` on the Rocky Linux 9.9 host |
-| SCTP association stuck in `CONNECTING` | Firewall blocking SCTP port or unreachable peer IP/port | Open the SCTP port in `firewalld` and verify peer connectivity |
-| `M3UA: ASP ACTIVE` never appears | Mismatch in `opc`, `dpc`, `routing_context`, or `ni` with STP | Align `[m3ua]` values in `conf/*.toml` with STP AS/ASP configuration |
-| HTTP `400 Bad Request` (`No MongoDB collection configured`) | Database `smlc_resp_db` not initialized or `simulationId` missing | Run `./scripts/mongo-seed.sh init` and verify documents in MongoDB |
+### Q1: `SCTP dial failed ... Protocol not available (os error 92)` (`ENOPROTOOPT`)
+There are two distinct causes for `os error 92`:
+1. **Local host `sctp` module not loaded or Podman seccomp blocking SCTP syscalls:**
+   * Verify `lsmod | grep sctp` on the host (`sudo modprobe sctp` if empty).
+   * Ensure `privileged: true` and `security_opt: ["seccomp:unconfined"]` are present on the service in `docker/docker-compose.yml`.
+2. **Remote peer (e.g., iSMLC / SAS) returning `ICMP protocol 132 unreachable`:**
+   * Run `sudo tcpdump -i any host <PEER_IP> -n -c 4`. If you see `Out IP ... sctp [INIT]` followed by `In IP <PEER_IP> > <LOCAL_IP>: ICMP ... protocol 132 unreachable`, the peer server is rejecting SCTP.
+   * On the peer VM: ensure its SCTP stack/daemon (e.g., Dialogic `gctload`/`sctpd` or kernel `sctp`) is running, reloaded with your host IP, and not blocked by `firewalld` or `nftables`.
+
+### Q2: I edited `opc` or `local_port` in `conf/rasti.bsc.toml`, why is the container still using the old value?
+Environment variables under `environment:` in `docker/docker-compose.yml` (`RASTI_OPC`, `RASTI_LINK_1_LOCAL_PORT`, `RASTI_HTTP_URI`) take precedence over `.toml` files. Update those variables in `docker/docker-compose.yml` and run `podman-compose -f docker/docker-compose.yml up -d --force-recreate`.
+
+### Q3: `etc/instances/bsc-01/var/log/rasti.log` is empty or stops updating
+Check `[log]` in `conf/rasti.bsc.toml`. The `path` inside the container must be set to `path = "/app/var/log/rasti.log"` so it writes into the mounted volume (`/app/var/log` -> `etc/instances/bsc-01/var/log`). Restart the container after updating `path`.
+
+### Q4: `podman-compose up` tries to pull `rasti:version` from Podman Hub (`pull access denied`)
+Ensure `pull_policy: never` is set on both `rnc-01` and `bsc-01` in `docker/docker-compose.yml` so Podman Compose always uses the locally built `rasti` image.
+
+### Q5: `Failed creating log directory '/app/var/log': Permission denied` when running `./bin/rasti` directly on the host
+`/app/var/log` is the container mount path. When running `./bin/rasti` manually outside Podman for debugging, either run with `sudo ./bin/rasti conf/rasti.bsc.toml` or temporarily set `path = "var/log/rasti.log"` in your local `.toml` file.
+
+### Q6: `modprobe: FATAL: Module sctp not found in directory /lib/modules/...` during `install.sh`
+This happens when the VM is running an older kernel (e.g., `el9_8`) and `dnf` installs `kernel-modules-extra` for a newer kernel (`el9_9`). Reboot the VM (`sudo reboot`) so it boots into the newly installed kernel, then re-run `./tools/install.sh`.

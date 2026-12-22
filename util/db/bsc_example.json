@@ -1,0 +1,349 @@
+[
+  {
+    "simulationId": 1,
+    "type": "bscSubscriberLocation",
+    "events": {
+      "perform_location_request": {
+        "pdu": "001f2b4401000505011b98d31b13061502fff800404801404301003e04fe87853f"
+      },
+      "connection_oriented": [
+        {
+          "pdu": "003d2a490039010209d31b0117141091205b8a000780050002a001d00050001c1e011b98d31b0113a74a9f011b9dc91a0109064b290109064b29011b9dd459"
+        },
+        {
+          "pdu": "004f2a49004b010209000001001410bf205b800000000000000000000000001c3000ffffff0000000000ffffff0000000000ffffff0000000000ffffff0000000000ffffff0000000000ffffff00000000"
+        },
+        {
+          "pdu": "004f2a49004b0102090000010014108a205b800000000000000000000000001c3000ffffff0000000000ffffff0000000000ffffff0000000000ffffff0000000000ffffff0000000000ffffff00000000"
+        }
+      ]
+    }
+  },
+  {
+    "simulationId": 3,
+    "type": "bscSubscriberLocation",
+    "events": {
+      "perform_location_request": {
+        "pdu": "001f2b4401000505010000000013061502fff804404801404301003e04fe87853f"
+      },
+      "connection_oriented": [
+        {
+          "pdu": "003d2a490039010209d31b0117141091205b8a000780050002a001d00050001c1e011b98d31b0113a74a9f011b9dc91a0109064b290109064b29011b9dd459"
+        },
+        {
+          "pdu": "000c2a490008011019001b000106"
+        },
+        {
+          "pdu": "000c2a490008011019001b000106"
+        },
+        {
+          "pdu": "000c2a490008011019001b000106"
+        },
+        {
+          "pdu": "000c2a490008011019001b000106"
+        },
+        {
+          "pdu": "000c2a490008011019001b000106"
+        },
+        {
+          "pdu": "000c2a490008011019001b000106"
+        },
+        {
+          "pdu": "000c2a490008011019001b000106"
+        },
+        {
+          "pdu": "000c2a490008011019001b000106"
+        },
+        {
+          "pdu": "000e2a49000a011019001b0003220408"
+        }
+      ]
+    }
+  },
+  {
+    "simulationId": 2,
+    "type": "bscSubscriberLocation",
+    "events": {
+      "perform_location_request": {
+        "bssmap_msg_type": "PerformLocationRequest",
+        "param": {
+          "location_type": {
+            "location_information": 0
+          },
+          "cell_identifier": {
+            "cell_id_discriminator": 1,
+            "lac": 4102,
+            "ci": 21138
+          },
+          "classmark_info_3": {
+            "multiband_supported": "101",
+            "a5_bits": {
+              "a5_7": 0,
+              "a5_6": 1,
+              "a5_5": 1,
+              "a5_4": 0
+            },
+            "associated_radio_capability_2": 4,
+            "associated_radio_capability_1": 8,
+            "r_support": {
+              "r_gsm_band_associated_radio_capability": 3
+            },
+            "hscsd_multi_slot_capability": {
+              "hscsd_multi_slot_class": 12
+            },
+            "ucs2_treatment": 1,
+            "extended_measurement_capability": 0,
+            "ms_measurement_capability": {
+              "sms_value": 2,
+              "sm_value": 4
+            },
+            "ms_positioning_method_capability": {
+              "ms_positioning_method": 5
+            },
+            "ecsd_multi_slot_capability": {
+              "ecsd_multi_slot_class": null
+            },
+            "eight_psk_struct": {
+              "modulation_capability": 1,
+              "eight_psk_rf_power_capability_1": 2,
+              "eight_psk_rf_power_capability_2": null
+            },
+            "gsm_400_bands_supported": null,
+            "gsm_850_associated_radio_capability": 4,
+            "gsm_1900_associated_radio_capability": 4,
+            "umts_fdd_rat_capability": 1,
+            "umts_384_mcps_tdd_rat_capability": 0,
+            "cdma_2000_rat_capability": 0,
+            "dtm_gprs_multi_slot_class": {
+              "dtm_gprs_multi_slot_class_val": 2,
+              "single_slot_dtm": 1,
+              "dtm_egprs_multi_slot_class_val": null
+            },
+            "single_band_support": null,
+            "gsm_750_associated_radio_capability": null,
+            "umts_128_mcps_tdd_rat_capability": 0,
+            "geran_feature_package_1": 1,
+            "extended_dtm_gprs_multi_slot_class": null,
+            "high_multislot_capability": null,
+            "geran_feature_package_2": 0,
+            "gmsk_multislot_power_profile": 1,
+            "eight_psk_multislot_power_profile": 1,
+            "t_gsm_400_bands_supported": null,
+            "downlink_advanced_receiver_performance": 2,
+            "dtm_enhancements_capability": 1,
+            "dtm_gprs_high_multi_slot_class": null,
+            "repeated_acch_capability": 0,
+            "gsm_710_associated_radio_capability": null,
+            "t_gsm_810_associated_radio_capability": null,
+            "ciphering_mode_setting_capability": 1,
+            "additional_positioning_capabilities": 1,
+            "e_utra_fdd_support": 1,
+            "e_utra_tdd_support": 0,
+            "e_utra_measurement_and_reporting_support": 1,
+            "priority_based_reselection_support": 1,
+            "utra_csg_cells_reporting": 0,
+            "vamos_level": 0,
+            "tighter_capability": 0,
+            "selective_ciphering_of_downlink_sacch": 0,
+            "cs_to_ps_srvcc_from_geran_to_utra": 0,
+            "cs_to_ps_srvcc_from_geran_to_e_utra": 0,
+            "geran_network_sharing_support": 1,
+            "e_utra_wideband_rsrq_measurements_support": 0,
+            "er_band_support": 0,
+            "utra_multiple_frequency_band_indicators_support": 0,
+            "e_utra_multiple_frequency_band_indicators_support": 0,
+            "extended_tsc_set_capability_support": 0,
+            "extended_earfcn_value_range": 0
+          },
+          "lcs_client_type": 1,
+          "chosen_channel": null,
+          "lcs_priority": 1,
+          "lcs_qos": {
+            "horizontal_accuracy": 7,
+            "vertical_accuracy_code": 5,
+            "response_time": 0
+          },
+          "ta_layer_3": {
+            "message_type": 13,
+            "timing_advance": 4,
+            "measurement_report": {
+              "ba_used": 1,
+              "dtx_used": 0,
+              "rxlev_full_serving_cell": 45,
+              "3g_ba_used": 0,
+              "meas_valid": 1,
+              "rxlev_sub_serving_cell": 42,
+              "si23_ba_used": 0,
+              "rxqual_full_serving_cell": 0,
+              "rxqual_sub_serving_cell": 0,
+              "neighbor_cells": [
+                {
+                  "rxlev_ncell": 30,
+                  "bcch_freq_ncell": 12,
+                  "bsic_ncell": 41
+                },
+                {
+                  "rxlev_ncell": 28,
+                  "bcch_freq_ncell": 15,
+                  "bsic_ncell": 10
+                }
+              ]
+            },
+            "cell_identity_list": [
+              {
+                "cell_id_discriminator": 0,
+                "mcc": "510",
+                "mnc": "10",
+                "lac": 4102,
+                "ci": 21138
+              },
+              {
+                "cell_id_discriminator": 0,
+                "mcc": "510",
+                "mnc": "10",
+                "lac": 4102,
+                "ci": 21138
+              },
+              {
+                "cell_id_discriminator": 0,
+                "mcc": "510",
+                "mnc": "10",
+                "lac": 4102,
+                "ci": 21138
+              },
+              {
+                "cell_id_discriminator": 0,
+                "mcc": "510",
+                "mnc": "10",
+                "lac": 4102,
+                "ci": 21138
+              }
+            ]
+          },
+          "imsi": "510101234567890",
+          "imei": "860293041234567"
+        }
+      },
+      "connection_oriented": [
+        {
+          "bssmap_msg_type": "ConnectionOrientedInformation",
+          "param": {
+            "bsslap_msg_type": 2,
+            "serving_cell_identity": {
+              "ci": 21138
+            },
+            "timing_advance": 4,
+            "measurement_report": {
+              "ba_used": 1,
+              "dtx_used": 0,
+              "rxlev_full_serving_cell": 45,
+              "3g_ba_used": 0,
+              "meas_valid": 1,
+              "rxlev_sub_serving_cell": 42,
+              "si23_ba_used": 0,
+              "rxqual_full_serving_cell": 0,
+              "rxqual_sub_serving_cell": 0,
+              "neighbor_cells": [
+                {
+                  "rxlev_ncell": 30,
+                  "bcch_freq_ncell": 12,
+                  "bsic_ncell": 41
+                },
+                {
+                  "rxlev_ncell": 28,
+                  "bcch_freq_ncell": 15,
+                  "bsic_ncell": 10
+                }
+              ]
+            },
+            "cell_identity_list": [
+              {
+                "cell_id_discriminator": 0,
+                "mcc": "510",
+                "mnc": "10",
+                "lac": 4102,
+                "ci": 21138
+              },
+              {
+                "cell_id_discriminator": 0,
+                "mcc": "510",
+                "mnc": "10",
+                "lac": 4102,
+                "ci": 21138
+              },
+              {
+                "cell_id_discriminator": 0,
+                "mcc": "510",
+                "mnc": "10",
+                "lac": 4102,
+                "ci": 21138
+              },
+              {
+                "cell_id_discriminator": 0,
+                "mcc": "510",
+                "mnc": "10",
+                "lac": 4102,
+                "ci": 21138
+              }
+            ]
+          }
+        },
+        {
+          "bssmap_msg_type": "ConnectionOrientedInformation",
+          "param": {
+            "bsslap_msg_type": 2,
+            "serving_cell_identity": {
+              "ci": 21138
+            },
+            "timing_advance": 4,
+            "measurement_report": {
+              "ba_used": 1,
+              "dtx_used": 0,
+              "rxlev_full_serving_cell": 45,
+              "3g_ba_used": 0,
+              "meas_valid": 1,
+              "rxlev_sub_serving_cell": 42,
+              "si23_ba_used": 0,
+              "rxqual_full_serving_cell": 0,
+              "rxqual_sub_serving_cell": 0,
+              "neighbor_cells": [
+                {
+                  "rxlev_ncell": 30,
+                  "bcch_freq_ncell": 12,
+                  "bsic_ncell": 41
+                },
+                {
+                  "rxlev_ncell": 28,
+                  "bcch_freq_ncell": 15,
+                  "bsic_ncell": 10
+                }
+              ]
+            },
+            "cell_identity_list": [
+              {
+                "cell_id_discriminator": 1,
+                "lac": 4102,
+                "ci": 21138
+              },
+              {
+                "cell_id_discriminator": 1,
+                "lac": 4102,
+                "ci": 21138
+              },
+              {
+                "cell_id_discriminator": 1,
+                "lac": 4102,
+                "ci": 21138
+              },
+              {
+                "cell_id_discriminator": 1,
+                "lac": 4102,
+                "ci": 21138
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+]

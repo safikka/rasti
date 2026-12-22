@@ -168,22 +168,17 @@ pub(crate) fn encode_classmark_3_value(cm3_obj: &serde_json::Map<String, Value>)
         .and_then(|v| v.as_object())
     {
         writer.write_bits(1, 1);
-        let mut pos_method: u8 = 0;
-        if pos.get("ms_assisted_e_otd").and_then(|v| v.as_bool()).unwrap_or(false) {
-            pos_method |= 1 << 4;
-        }
-        if pos.get("ms_based_e_otd").and_then(|v| v.as_bool()).unwrap_or(false) {
-            pos_method |= 1 << 3;
-        }
-        if pos.get("ms_assisted_gps").and_then(|v| v.as_bool()).unwrap_or(false) {
-            pos_method |= 1 << 2;
-        }
-        if pos.get("ms_based_gps").and_then(|v| v.as_bool()).unwrap_or(false) {
-            pos_method |= 1 << 1;
-        }
-        if pos.get("ms_conventional_gps").and_then(|v| v.as_bool()).unwrap_or(false) {
-            pos_method |= 1 << 0;
-        }
+        let pos_method: u8 = if let Some(raw_pm) = pos.get("ms_positioning_method").and_then(|v| v.as_u64()) {
+            (raw_pm as u8) & 0x1F
+        } else {
+            let mut pm: u8 = 0;
+            if pos.get("ms_assisted_e_otd").and_then(|v| v.as_bool()).unwrap_or(false) { pm |= 1 << 4; }
+            if pos.get("ms_based_e_otd").and_then(|v| v.as_bool()).unwrap_or(false) { pm |= 1 << 3; }
+            if pos.get("ms_assisted_gps").and_then(|v| v.as_bool()).unwrap_or(false) { pm |= 1 << 2; }
+            if pos.get("ms_based_gps").and_then(|v| v.as_bool()).unwrap_or(false) { pm |= 1 << 1; }
+            if pos.get("ms_conventional_gps").and_then(|v| v.as_bool()).unwrap_or(false) { pm |= 1 << 0; }
+            pm
+        };
         writer.write_bits(pos_method, 5);
     } else {
         writer.write_bits(0, 1);

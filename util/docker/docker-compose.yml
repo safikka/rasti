@@ -1,0 +1,53 @@
+services:
+  rasti-mongo:
+    image: proxy-nexus.1rstwap.com/mongo:latest
+    container_name: rasti-mongo
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ../etc/data/mongo:/data/db:Z
+      - ../db:/db:ro,Z
+      - ../etc/backups:/backups:Z
+    command: ["mongod", "--bind_ip", "127.0.0.1", "--port", "27017"]
+
+  rnc-01:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: artifactory-nexus.1rstwap.com/repository/firstwap/rasti:${RASTI_VERSION:-1.5.0}
+    pull_policy: never
+    container_name: rasti-rnc-01
+    restart: unless-stopped
+    network_mode: host
+    depends_on:
+      - rasti-mongo
+    environment:
+      RASTI_NODE_NAME: "RNC-SIM-01"
+      RASTI_OPC: "702"
+      RASTI_HTTP_URI: "0.0.0.0:4006"
+      RASTI_MONGO_URI: "mongodb://127.0.0.1:27017"
+      RASTI_LINK_1_LOCAL_PORT: "9002"
+      RUST_LOG: "info,rasti=debug"
+    volumes:
+      - ../conf/rasti.rnc.toml:/app/conf/rasti.toml:ro,Z
+      - ../etc/instances/rnc-01/var/log:/app/var/log:Z
+
+  bsc-01:
+    image: artifactory-nexus.1rstwap.com/repository/firstwap/rasti:${RASTI_VERSION:-1.5.0}
+    pull_policy: never
+    container_name: rasti-bsc-01
+    restart: unless-stopped
+    network_mode: host
+    depends_on:
+      - rasti-mongo
+      - rnc-01
+    environment:
+      RASTI_NODE_NAME: "BSC-SIM-01"
+      RASTI_OPC: "702"
+      RASTI_HTTP_URI: "0.0.0.0:4005"
+      RASTI_MONGO_URI: "mongodb://127.0.0.1:27017"
+      RASTI_LINK_1_LOCAL_PORT: "9001"
+      RUST_LOG: "info,rasti=debug"
+    volumes:
+      - ../conf/rasti.bsc.toml:/app/conf/rasti.toml:ro,Z
+      - ../etc/instances/bsc-01/var/log:/app/var/log:Z

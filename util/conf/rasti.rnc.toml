@@ -1,0 +1,45 @@
+node_name = "RNC-SIM-01"
+queue_size = 200000
+session_timeout_sec = 30
+
+[log]
+path = "/app/var/log/rasti.log"
+rotate_size_mb = 10
+
+[http_server]
+http_uri = "0.0.0.0:4001"
+http_endpoint = "/api/v1/locate"
+http_timeout_sec = 25
+default_route_type = "rncSubscriberLocation"
+
+[mongo]
+mongo_uri = "mongodb://127.0.0.1:27017"
+mongo_db_name = "smlc_resp_db"
+
+[mongo.collections]
+rncSubscriberLocation = "subscriber_data_rnc"
+bscSubscriberLocation = "subscriber_data_bsc"
+
+[sctp]
+heartbeat_ms = 5000
+
+[[sctp.links]]
+link_id = 1
+mode = "C"
+local_ips = ["192.168.57.14"]
+local_port = 2901
+remote_ips = ["192.168.57.11"]
+remote_port = 2902
+comment = "RNC to SAS"
+
+[m3ua]
+[m3ua.local_as]
+opc = 1001
+ni = 2
+
+[[m3ua.remote_as]]
+ras_id = 1
+route_type = "rncSubscriberLocation"
+dpc = 2001
+routing_context = 100
+link_ids = [1]

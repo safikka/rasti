@@ -14,3 +14,5 @@ pub const BSSLAP_MSG_MS_POS_RSP: u8 = 0x10;
 pub(crate) const BSSLAP_IEI_TIMING_ADVANCE: u8 = 0x01;
 pub(crate) const BSSLAP_IEI_MEASUREMENT_REPORT: u8 = 0x14;
 pub(crate) const BSSLAP_IEI_CELL_IDENTITY_LIST: u8 = 0x1c;
+pub(crate) const BSSLAP_IEI_CELL_IDENTITY: u8 = 0x09;
+
